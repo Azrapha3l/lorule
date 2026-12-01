@@ -29,8 +29,35 @@ sys.path.insert(0, HERE)
 import gamecode  # noqa: E402
 import translate  # noqa: E402
 from translate import Code, Fn, Unsupported  # noqa: E402
-from difftest import ptype  # noqa: E402
 
+
+
+# argument kind of a C parameter declaration: 0 word, 1 u8, 2 s8, 3 u16, 4 s16, 5 bool, 6 float, 7 double;
+# None = not passed in one word (64-bit, struct by value)
+def ptype(prm):
+    ty = re.sub(r"\b(const|volatile)\b", " ", prm).split()
+    if "*" in prm or "&" in prm or not ty:
+        return 0
+    two, base = " ".join(ty[:2]), ty[0]
+    if base in ("float", "f32"):
+        return 6
+    if base in ("double", "f64"):
+        return 7
+    if base == "bool":
+        return 5
+    if two == "signed char" or base in ("s8", "int8_t", "char"):
+        return 2
+    if two == "unsigned char" or base in ("u8", "uint8_t", "byte", "undefined1"):
+        return 1
+    if two == "unsigned short" or base in ("u16", "uint16_t", "ushort", "undefined2"):
+        return 3
+    if base in ("s16", "int16_t", "short"):
+        return 4
+    if base in ("long", "u64", "s64", "int64_t", "uint64_t") and "long long" in prm or base in ("u64", "s64", "int64_t", "uint64_t"):
+        return None
+    if re.match(r"^(Vec|Mtx|Quat|Color)", base):
+        return None   # struct by value
+    return 0
 
 def arm_slots(kinds):
     """AAPCS-VFP slots: ('r', n) / ('s', n) / ('d', n) / ('stk', byte offset) per parameter."""

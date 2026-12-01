@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Launch the native ALBW port.
+# Launch Lorule (the recompiled game built by ./build.sh).
 #
 #   ./run.sh                 run the last built game
-#   ./run.sh --link          relink first (after code changes; ~10 s), then run
+#   ./run.sh --link          relink first (after native code changes), then run
 #   ./run.sh --gdb           run under gdb (shows where it stops)
 #   ./run.sh --viewer [model [index]]   asset viewer: draws a model + texture decoded from your ROM
 #                            e.g. the title tree (textures in a second file):
@@ -13,7 +13,7 @@
 #
 # Environment (defaults shown):
 #   ALBW_ROM        path to your decrypted .3ds (RomFS is read from it)
-#   ALBW_SAVE_DIR   save folder            (~/.local/share/albw-port/save)
+#   ALBW_SAVE_DIR   save folder            (~/.local/share/lorule/save)
 #   ALBW_GFX_TRACE=1  print frame/swap counters once a second
 #   ALBW_GL_DEBUG=1   OpenGL debug messages
 #   ALBW_TRACE_CTORS=1  print every static constructor during startup
@@ -32,7 +32,7 @@ if [[ "${1:-}" == "--qt" ]]; then
     native/frontend/qt/build.sh build/frontend-qt >/dev/null
     exec build/frontend-qt/albw-qt "$@"
 fi
-: "${ALBW_ROM:=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/albw-port/rom_path" 2>/dev/null || echo rom.3ds)}"
+: "${ALBW_ROM:=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/lorule/rom_path" 2>/dev/null || echo rom.3ds)}"
 export ALBW_ROM
 # prefer native Wayland when available (the 32-bit SDL needs lib32-libxkbcommon + lib32-libdecor);
 # fall back to X11 otherwise. On NVIDIA, 32-bit EGL on Wayland also needs the 32-bit egl-wayland
@@ -59,7 +59,7 @@ fi
 LINK=0 GDB=0 ARGS=()
 if [[ "${1:-}" == "--viewer" ]]; then
     shift
-    : "${ALBW_ROM:=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/albw-port/rom_path" 2>/dev/null || echo rom.3ds)}"
+    : "${ALBW_ROM:=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/lorule/rom_path" 2>/dev/null || echo rom.3ds)}"
     export ALBW_ROM
     native/assets/build.sh "$PWD/build/assets" >/dev/null   # (the script cd's into native/assets)
     exec build/assets/viewer64 "$@"
@@ -77,24 +77,17 @@ if [[ ! -f "$ALBW_ROM" ]]; then
     echo "Set ALBW_ROM=/path/to/your/decrypted.3ds"
     exit 1
 fi
-# the recompiled game (build.sh with a USA ROM): build/lorule
-if [[ -x build/lorule && $LINK -eq 0 ]]; then
-    echo "== running build/lorule (ROM: $ALBW_ROM)"
-    [[ $GDB -eq 1 ]] && exec gdb -q -ex run -ex bt --args ./build/lorule "${ARGS[@]+"${ARGS[@]}"}"
-    exec ./build/lorule "${ARGS[@]+"${ARGS[@]}"}"
-fi
-if [[ $LINK -eq 1 || ! -x build/albw ]]; then
-    if [[ ! -f build/decomp/report.json ]]; then
-        echo "No build yet. Full build (about 20-30 min):"
-        echo "  python3 tools/build_decomp.py && python3 tools/resolve_names.py && ./run.sh --link"
-        exit 1
-    fi
+# the recompiled game (./build.sh): build/lorule
+if [[ $LINK -eq 1 && -d build/recomp/game-linux ]]; then
     echo "== linking"
-    tools/link.sh
+    python3 tools/link_recomp_elf.py --out build/lorule
 fi
-
-echo "== running build/albw (ROM: $ALBW_ROM)"
+if [[ ! -x build/lorule ]]; then
+    echo "No build yet: run ./build.sh /path/to/your/decrypted.3ds"
+    exit 1
+fi
+echo "== running build/lorule (ROM: $ALBW_ROM)"
 if [[ $GDB -eq 1 ]]; then
-    exec gdb -q -ex run -ex bt --args ./build/albw "${ARGS[@]+"${ARGS[@]}"}"
+    exec gdb -q -ex run -ex bt --args ./build/lorule "${ARGS[@]+"${ARGS[@]}"}"
 fi
-exec ./build/albw "${ARGS[@]+"${ARGS[@]}"}"
+exec ./build/lorule "${ARGS[@]+"${ARGS[@]}"}"

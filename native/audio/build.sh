@@ -2,7 +2,7 @@
 # Builds the standalone audio test (native/sdk/snd.c + native/audio + RomFS reader) for x86-64
 # and 32-bit x86 into OUT (default $TMPDIR/albw-audio).
 #   OUT/audio_test64 [romfs .bcstm path] [seconds] [out.wav]
-# The game build compiles native/audio/{mixer,fx,output}.c next to native/sdk/snd.c (tools/link.sh).
+# The game build compiles native/audio/{mixer,fx,output}.c next to native/sdk/snd.c (tools/link_pe.py, tools/link_recomp_elf.py).
 set -e
 cd "$(dirname "$0")"
 OUT=${1:-${TMPDIR:-/tmp}/albw-audio}

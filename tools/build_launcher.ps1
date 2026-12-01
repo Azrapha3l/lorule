@@ -6,7 +6,6 @@
 #   dist\Lorule\Lorule Launcher.exe   the launcher; also the Python that runs the tool scripts below
 #   dist\Lorule\tools\                build steps (extract, recompile, link)
 #   dist\Lorule\native\               the native platform layer, compiled on the player's PC
-#   dist\Lorule\decomp\               function prototypes and data names the recompiler reads
 #   dist\Lorule\third_party\          licences of bundled code; LICENSE, README.md, VERSION
 #
 # Only files Git tracks (or new files Git does not ignore) are copied, so nothing from build\ or from a

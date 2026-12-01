@@ -171,7 +171,7 @@ def gui():
     root.mainloop()
 
 
-DIST_DIRS = ("tools", "native", "decomp", "third_party")
+DIST_DIRS = ("tools", "native", "third_party")
 DIST_FILES = ("LICENSE", "README.md", "VERSION")
 
 

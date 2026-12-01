@@ -101,6 +101,13 @@ the 1230 static constructors, enters game main and `nngxInitialize`.
     step is gone (Prepare: 4 steps).
   - Open: Linux recompiled build; deleting decomp/ and the decomp-era native code; 26 functions fail
     to translate (20 before), 25 callees without a body.
+  2026-12-01, decomp removed: decomp/ (the albw-decomp-ai snapshot + Ghidra output), the decomp-era
+  native code (native/robust, compilefix, game, gameplay, framework, route, hot, core, refs) and its
+  data files, the decomp build tools (build_decomp.py, link.sh, link64.sh, boolret, x87check, ghidra/,
+  systemic_*, ...), Android packaging and the 64-bit / ARM variants. link_pe.py is recomp-only;
+  build.sh, run.sh, CMake and the launcher build only the recompiled game (USA release only).
+  native/runtime/crt_thumb.c (moved from native/core) is self-contained. Checked: a launcher Prepare
+  builds and runs lorule.exe; the Linux build cross-links.
   2026-12-01, Linux recompiled build (cross-built and linked from Windows against a Debian 13 i386
   sysroot; NOT yet run on Linux): build_game.py --target linux (build/recomp/game-linux, targets.py),
   tools/link_recomp_elf.py -> build/lorule (68 MB ELF; game data at 0x30000000.., program after it from

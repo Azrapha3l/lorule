@@ -124,7 +124,7 @@ if [[ $DEPS == 1 ]]; then say "installing packages"; install_deps; fi
 # clang 19 or newer: decompiled code is full of spots where compilers may differ, and the game built
 # with clang 18 (Ubuntu 24.04's default) crashed at the first frame. Debian/Ubuntu keep each version's
 # unversioned tools in /usr/lib/llvm-N/bin: the newest one goes first in PATH, and build/llvm_bin
-# remembers it for tools/link.sh run on its own.
+# remembers it for tools/link_recomp_elf.py run on its own.
 clang_major() { "$1" --version 2>/dev/null | sed -nE 's/.*clang version ([0-9]+).*/\1/p' | head -1; }
 best=$(command -v clang || true); best_v=$( [[ -n $best ]] && clang_major "$best" || echo 0)
 for d in $(ls -d /usr/lib/llvm-[0-9]*/bin 2>/dev/null); do
@@ -171,18 +171,11 @@ mkdir -p "$CFG"
 printf '%s\n' "$ROM_SAVE" > "$CFG/rom_path"
 
 # ---------------------------------------------------------------- 4. compile + link
-if [[ $CODE_REGION == usa && ${LORULE_DECOMP:-0} != 1 ]]; then
-    # the ROM's own code, recompiled to C (tools/recomp; no decompilation input) -> build/lorule
-    say "recompiling the game code from your ROM ($JOBS jobs)"
-    python3 tools/recomp/build_game.py --target linux --jobs "$JOBS"
-    say "linking"
-    python3 tools/link_recomp_elf.py --out build/lorule --jobs "$JOBS"
-else
-    # European release (the recompiler handles the USA one), or LORULE_DECOMP=1: the decomp build -> build/albw
-    say "compiling the decompiled game code ($JOBS jobs; the first build takes a while)"
-    ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" python3 tools/build_decomp.py --snapshot decomp --jobs "$JOBS"
-    say "linking"
-    ALBW_FCONV_INTERIM=0 ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" tools/link.sh
-fi
+# the ROM's own code, recompiled to C (tools/recomp; no decompilation input) -> build/lorule
+[[ $CODE_REGION == usa ]] || { echo "This build needs the USA release (CTR-P-BZLE): the recompiler handles that one."; exit 1; }
+say "recompiling the game code from your ROM ($JOBS jobs)"
+python3 tools/recomp/build_game.py --target linux --jobs "$JOBS"
+say "linking"
+python3 tools/link_recomp_elf.py --out build/lorule --jobs "$JOBS"
 
 say "done. Start the game with ./run.sh"

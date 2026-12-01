@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package the current build (build/albw, from ./build.sh) as an AppImage.
+# Package the current build (build/lorule, from ./build.sh) as an AppImage.
 #
 #   tools/make_appimage.sh [output.AppImage]      default: build/ALBW-native-x86_64.AppImage
 #
@@ -22,8 +22,8 @@ ROOT=$PWD
 OUT=${1:-build/ALBW-native-x86_64.AppImage}
 [[ $OUT == /* ]] || OUT=$ROOT/$OUT
 
-[[ -x build/albw ]] || { echo "build/albw not found: run ./build.sh first"; exit 1; }
-[[ -f build/albw.ssmap ]] || echo "warning: build/albw.ssmap missing (save states will not load)"
+[[ -x build/lorule ]] || { echo "build/lorule not found: run ./build.sh first"; exit 1; }
+[[ -f build/lorule.ssmap ]] || echo "warning: build/lorule.ssmap missing (save states will not load)"
 
 # appimagetool (x86_64 runtime: the launcher runs natively, then starts the 32-bit game)
 TOOLS=build/appimage-tools
@@ -63,13 +63,13 @@ fi
 APPDIR=build/AppDir
 rm -rf "${APPDIR:?}"
 mkdir -p $APPDIR/usr/bin $APPDIR/usr/lib
-cp build/albw $APPDIR/usr/bin/albw
-[[ -f build/albw.ssmap ]] && cp build/albw.ssmap $APPDIR/usr/bin/albw.ssmap
+cp build/lorule $APPDIR/usr/bin/albw
+[[ -f build/lorule.ssmap ]] && cp build/lorule.ssmap $APPDIR/usr/bin/albw.ssmap
 
 # bundled libraries: the exact files the build resolves (ldd), minus what must come from the system
 bundle=(libSDL3.so.0 libz.so.1 libgcc_s.so.1)
 for lib in "${bundle[@]}"; do
-    path=$(ldd build/albw | awk -v l="$lib" '$1 == l {print $3}')
+    path=$(ldd build/lorule | awk -v l="$lib" '$1 == l {print $3}')
     if [[ -z $path || ! -f $path ]]; then
         echo "warning: $lib not resolved by ldd, not bundled"
         continue

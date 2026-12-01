@@ -9,7 +9,7 @@ Inputs: the recompiled game objects, the native platform layer (the sources the 
 keeps: runtime, sdk, render, audio, platform), the game data generated from the ROM (tools/gen_data.py
 --starts: no decompilation input) and the ROM's .code image (embedded; copied at start-up by
 native/runtime/recomp_image.c). The game's .rodata / .data / .bss are placed at 0x30000000 /
-0x30100000 / 0x30200000 as in tools/link.sh, and the linker places the rest of the program after them
+0x30100000 / 0x30200000, and the linker places the rest of the program after them
 (0x302xxxxx..0x34xxxxxx): clear of the 3DS addresses the game code uses as literals (heap 0x08000000,
 FCRAM 0x14000000, VRAM 0x1F000000) and of the persistent areas from 0x40000000 (runtime/pmem.c).
 
@@ -32,7 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools", "recomp"))
 import targets  # noqa: E402
 
-FPFLAGS = ["-msse2", "-mfpmath=sse", "-ffp-contract=off"]   # the 3DS VFP float model (tools/link.sh)
+FPFLAGS = ["-msse2", "-mfpmath=sse", "-ffp-contract=off"]   # the 3DS VFP float model (no x87 excess precision, no FMA)
 PLATFORM_SRC = ["native/platform/platform.c", "native/platform/drmlease.c", "native/platform/lease_touch.c",
                 "third_party/wayland/drm-lease-v1-protocol.c"]
 
@@ -65,7 +65,6 @@ def native_sources(man):
     srcs = sorted(glob.glob("native/runtime/*.c")) + ["native/audio/mixer.c", "native/audio/fx.c", "native/audio/output.c"]
     for d in ("render", "sdk"):
         srcs += sorted(glob.glob("native/%s/*.c" % d))
-    srcs += [f for f in keep if f.startswith("native/core/")]
     srcs = [s.replace("\\", "/") for s in srcs]
     return PLATFORM_SRC + [s for s in srcs if s in keep]
 
@@ -100,10 +99,6 @@ def main():
             extra = ["-Ithird_party/wayland"]
         if s == "native/sdk/snd_silent.c":
             extra = ["-DALBW_REAL_SND"]   # only its dsp:: part (the real nn::snd layer is the default)
-        if s.startswith("native/core/"):   # game-code helpers: built as tools/link.sh builds native game code
-            extra = ["-DALBW_LINK_GAME_003E6AA8", "-DALBW_V4", "-Inative/route", "-Inative/robust", "-Inative/gameplay",
-                     "-Inative/compilefix", "-Inative/framework", "-Inative/core", "-Inative/hot",
-                     "-include", "native/albw_native.h", "-w", "-fwrapv", "-ftrivial-auto-var-init=zero"]
         o = os.path.join(nobj, s[:-2] + ".o")
         cmd = cflags + extra + ["-MMD", "-MF", o + ".d", "-c", s, "-o", o]
         jobs.append((s, o, cmd))

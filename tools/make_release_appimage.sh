@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Portable release AppImage: packs the current build (build/albw, from ./build.sh) inside an Ubuntu
+# Portable release AppImage: packs the current build (build/lorule, from ./build.sh) inside an Ubuntu
 # 22.04 container, so the bundled SDL3 and fallback libraries need glibc <= 2.35 and the AppImage
 # runs on Ubuntu 22.04 / 24.04, Debian 12+, Fedora, Arch, SteamOS, ... (the game binary itself needs
 # glibc <= 2.34: native/runtime/glibc_compat.c). Needs podman or docker.
@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VER=$(cat VERSION 2>/dev/null || true)
 OUT=${1:-build/release/ALBW-native${VER:+-v$VER}-x86_64.AppImage}
-[[ -x build/albw ]] || { echo "build/albw not found: run ./build.sh first"; exit 1; }
+[[ -x build/lorule ]] || { echo "build/lorule not found: run ./build.sh first"; exit 1; }
 CT=$(command -v podman || command -v docker || true)
 [[ -n $CT ]] || { echo "needs podman or docker"; exit 1; }
 WORK=$(mktemp -d -p build appimage-release.XXXX)
@@ -43,10 +43,10 @@ cmake --build build/deps/SDL/b >/dev/null && cmake --install build/deps/SDL/b >/
 strings -a build/deps/sdl3-i686/lib/libSDL3.so.0 | grep -q libX11 || { echo 'SDL3 was built WITHOUT X11 support'; exit 1; }
 cp -r /src/tools /src/packaging /work/
 cp /src/VERSION /work/ 2>/dev/null || true
-cp /src/build/albw /work/build/
+cp /src/build/lorule /work/build/
 mkdir -p /work/build/appimage-tools
 cp /src/build/appimage-tools/runtime-x86_64 /src/build/appimage-tools/runtime-x86_64.key /work/build/appimage-tools/
-[[ -f /src/build/albw.ssmap ]] && cp /src/build/albw.ssmap /work/build/
+[[ -f /src/build/lorule.ssmap ]] && cp /src/build/lorule.ssmap /work/build/
 export LD_LIBRARY_PATH=/work/build/deps/sdl3-i686/lib
 tools/make_appimage.sh /out/ALBW-native-x86_64.AppImage | grep -E '^==|not bundled'
 EOF
