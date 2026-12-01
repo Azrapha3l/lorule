@@ -326,6 +326,10 @@ static volatile int g_muffle_on;
 static float g_muffle, g_lp[2][2];
 void aud_set_muffle(int on) { g_muffle_on = on != 0; }
 
+/* the player's volume (Esc menu > Audio, platform.c), on top of the game's own master volume */
+static volatile float g_user_vol = 1.0f;
+void aud_set_user_volume(float v) { g_user_vol = v < 0.0f ? 0.0f : v; }
+
 void aud_set_aux_return(int bus, float vol) {
     if (bus < 0 || bus >= AUD_AUX_BUSES) return;
     aud_lock();
@@ -537,7 +541,7 @@ void aud_mix_frame(float *out) {
             mr[i] += (float)(ch[AUD_CH_FR][i] + (int64_t)ch[AUD_CH_RR][i]) * r;
         }
     }
-    float g = g_master / 32768.0f;
+    float g = g_master * g_user_vol / 32768.0f;
     for (int i = 0; i < AUD_FRAME; i++) {
         float l = ml[i] * g, r = mr[i] * g;
         /* muffled (the single-screen pause, platform.c): two one-pole low-passes (~700 Hz) and a lower

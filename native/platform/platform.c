@@ -162,12 +162,12 @@ static void plat_layout_changed(void);
 static void plat_layout_cursor(int which);
 static int g_menu_open, g_menu_sel, g_menu_cur, g_quit_req;   /* Esc menu bar (menu.c): open, item, menu */
 static char g_menu_note[160];
+static void plat_audio_settings(void);   /* the Audio settings to the mixer (below) */
 /* Debug menu switches (menu.c): read by sdk/eft.c and render/render.c through weak references, so
  * builds without the platform layer see them as off. Speed: percent of 60 Hz, 0 = unlimited. */
 int g_dbg_eft_off, g_dbg_fog_off;
 static int g_dbg_show_fps, g_dbg_speed = 100;
-/* save states (native/runtime/savestate.c; weak: the asset viewer has none): F6 save, F7 load,
- * F8 next slot, File menu */
+/* save states (native/runtime/savestate.c; weak: the asset viewer has none): ALBW_ROUTE save / load steps */
 __attribute__((weak)) void albw_ss_request(int op, int slot);
 __attribute__((weak)) void albw_ss_frame_point(void);
 __attribute__((weak)) int albw_ss_slot_info(int slot, char *buf, size_t n);
@@ -566,6 +566,8 @@ sdl_ok:
 #ifdef ALBW_DRM_LEASE
     if (!g_separate) plat_lease_init();
 #endif
+    if (g_layout_cfg.fullscreen && !g_gamescope) SDL_SetWindowFullscreen(win, true);   /* layout.cfg fullscreen */
+    plat_audio_settings();
     if (g_gamescope) {
         SDL_SetWindowFullscreen(win, true);
         fprintf(stderr, "platform: gamescope / Steam Deck Game Mode: one full-screen window; "
@@ -940,12 +942,18 @@ unsigned albw_player_updates;           /* player updates (tools/recomp/translat
 static long g_game_frames;              /* frames the game ran (plat_end_frame calls, not the held ones) */
 static long g_field_game_frame = -1000; /* the last of them in which the player update ran */
 void aud_set_muffle(int on) __attribute__((weak));
+void aud_set_user_volume(float v) __attribute__((weak));
+/* the Audio settings (layout.cfg volume, pause_muffle; Esc menu > Audio) to the mixer */
+static void plat_audio_settings(void) {
+    if (aud_set_user_volume) aud_set_user_volume(g_layout_cfg.volume / 100.0f);
+    if (aud_set_muffle) aud_set_muffle(g_ss_pause && g_layout_cfg.pause_muffle);
+}
 static long g_ss_close_t0 = -1;         /* the pause ended with Gear / Items open: B presses close it from this frame */
 static void ss_pause_set(int on) {
     if (g_ss_pause == on) return;
     g_ss_pause = on;
     g_ss_resume = 0;
-    if (aud_set_muffle) aud_set_muffle(on);
+    plat_audio_settings();
     g_ss_close_t0 = !on && g_game_frames - g_field_game_frame > 2 ? g_game_frames : -1;
 }
 
@@ -1218,7 +1226,6 @@ static void plat_widescreen_apply(int on) {
 extern char **albw_argv;
 static uint64_t g_reset_armed_ns;
 static int plat_reset_armed(void) { return g_reset_armed_ns && plat_ticks_ns() - g_reset_armed_ns < 3000000000ull; }
-static void route_saveset(const char *name);   /* menu.c */
 static void plat_restart(void) {
     fprintf(stderr, "menu: restarting\n");
     fflush(NULL);
@@ -1323,17 +1330,6 @@ static int plat_layout_event(const SDL_Event *e) {
             if (!e->key.repeat) {
                 if (g_layout_cfg.single_screen) plat_single_screen_set(0);   /* F5 leaves single-screen mode */
                 else plat_set_windows(!g_separate, 1);
-            }
-            return 1;
-        }
-        if (e->key.key == SDLK_F6 || e->key.key == SDLK_F7) {   /* save / load state (current slot) */
-            if (!e->key.repeat && albw_ss_request) albw_ss_request(e->key.key == SDLK_F6 ? 1 : 2, g_ss_slot);
-            return 1;
-        }
-        if (e->key.key == SDLK_F8) {   /* next save-state slot (Shift: previous) */
-            if (!e->key.repeat) {
-                g_ss_slot = (g_ss_slot + ((mod & SDL_KMOD_SHIFT) ? SS_SLOTS_UI - 1 : 1)) % SS_SLOTS_UI;
-                fprintf(stderr, "savestate: slot %d\n", g_ss_slot + 1);
             }
             return 1;
         }
@@ -1656,11 +1652,6 @@ static uint32_t route_step(int *pad_x, int *pad_y) {
         sscanf(rest, " %127[^; ]", nm);
         albw_debug_event(nm);
         done = 1;
-    } else if (!strcmp(op, "saveset")) {   /* saveset <name>: Esc > File > Save set, then Load (restarts the game) */
-        char nm[64] = "";
-        sscanf(rest, " %63[^; ]", nm);
-        route_saveset(nm);
-        done = 1;
     } else if (!strcmp(op, "speed")) {   /* speed <percent>: like ALBW_SPEED, after a state load (0 = unlimited) */
         g_dbg_speed = atoi(rest);
         done = 1;
@@ -1788,6 +1779,11 @@ int plat_poll(void) {
 #ifdef ALBW_ANDROID
     if (vpad_menu_tap()) in.menu = 1;   /* the MENU button of the on-screen controls */
 #endif
+    {   /* ALBW_MENU_TEST=<frame> (debug): open the menu at that frame (menu.c screenshots each tab) */
+        static long at = -2;
+        if (at == -2) { const char *t = getenv("ALBW_MENU_TEST"); at = t ? atol(t) : -1; }
+        if (at > 0 && g_plat_frames == at) { in.menu = 1; at = -1; }
+    }
     if (quit_ev || in.menu) {
         static int esc_quits = -1;
         if (esc_quits < 0) esc_quits = getenv("ALBW_ESC_QUITS") != NULL;

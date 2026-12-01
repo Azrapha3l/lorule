@@ -199,6 +199,7 @@ int input_effective_binding(uint32_t id, InAction a, char *out, size_t n);
  * with *id = 0 for the keyboard or the controller's id; 0 if nothing new. */
 int input_capture(char *out, size_t n, uint32_t *id);
 void input_capture_reset(void);
+void *input_active_gamepad(void);                       /* the controller the game reads (SDL_Gamepad *), NULL = none */
 
 #ifdef __cplusplus
 }

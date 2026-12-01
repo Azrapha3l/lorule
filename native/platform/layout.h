@@ -103,6 +103,9 @@ typedef struct {
     int zoom;                /* top screen view, percent: LAYOUT_ZOOM_MIN (the game's own) .. LAYOUT_ZOOM_MAX */
     int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
     int tex_upscale;         /* 0 = the game's textures as they are, 2 / 4 = enlarged at upload (render/texscale.c) */
+    int volume;              /* the game's volume, percent 0..200 (Esc menu > Audio) */
+    int pause_muffle;        /* single_screen: the music muffled while Start's pause screen is up */
+    int fullscreen;          /* 1 = start full screen (Esc > Video > Fullscreen keeps it up to date) */
     float ss_slide;          /* single_screen, runtime: how far the bottom screen has slid up over the top one, 0..1 */
     float ss_info;           /* single_screen, runtime: 0..1 room made beside the bottom screen for the info panel */
 } LayoutConfig;

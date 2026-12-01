@@ -44,7 +44,7 @@ the launcher and its distribution folder: [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Controls
 
-Keyboard (rebind anything in Esc > Controls); controllers work too, with the buttons where they
+Keyboard (rebind anything in the menu's Controls tab); controllers work too, with the buttons where they
 are on a 3DS.
 
 | 3DS | Key | | 3DS | Key |
@@ -57,18 +57,17 @@ are on a 3DS.
 
 | Key | Action |
 |---|---|
-| Esc (controller: L3+R3 or Guide) | menu: window, layout, controls, save states, reset game, quit |
+| F1 or Esc (controller: LT + RT, Guide, or L3+R3) | settings menu (pauses the game): Controls, Video, Audio, Quit. L / R (Q / E) switch tabs, B (Esc) goes back |
 | F5 | one window or two windows |
-| F6 / F7 | save state / load state |
 | F9 | single-screen mode on / off |
 | F10 | widescreen top screen (a wider view, not stretched) |
-| PageDown / PageUp | zoom out / back in: the top screen shows more of the world (also Ctrl + mouse wheel, and the slider in Esc > Video) |
+| PageDown / PageUp | zoom out / back in: the top screen shows more of the world (also Ctrl + mouse wheel, and Zoom out in the menu's Video tab) |
 | F12 | screenshot |
 
 ### Single-screen mode
 
 One window shows one screen at a time – handy on a laptop, TV or the Steam Deck. Turn it on with
-**F9** (or Esc > Video).
+**F9** (or the menu's Video tab).
 
 - The top screen (the game) is shown; **Tab** (controller: right-stick click) flips to the bottom
   screen and back. The bottom screen slides up over the top one and back down.
@@ -82,21 +81,21 @@ One window shows one screen at a time – handy on a laptop, TV or the Steam Dec
 - At the title the bottom screen's "Press A" is shown on the top screen; the save list slides up
   when it appears, and the game slides back when you start playing (or go back to the title).
 - Your equipped items (X, Y and B) are shown as small round icons in the bottom-right corner of
-  the top screen; empty slots are left out. Turn this off with Esc > Video > **Items shown**.
+  the top screen; empty slots are left out. Turn this off with Video > **Items shown** in the menu.
 
-Saves and save states live in `~/.local/share/lorule/`, settings in `~/.config/lorule/` (Windows: the
+Saves live in `~/.local/share/lorule/`, settings in `~/.config/lorule/` (Windows: the
 `saves\` and `config\` folders next to `lorule.exe`).
 
 ### Language
 
 The European game has English, French, German, Italian and Spanish text; the USA game has English.
 By default the game follows
-your computer's language (English for any other). To choose: Esc > **File** > **Language**, then File > **Reset game**
+your computer's language (English for any other). To choose: the menu's Controls tab > **Language**, then Quit > **Quit to Title Screen**
 (the text loads at start-up). The same setting is the `language` line in `layout.cfg` (`system`, `en`, `fr`, `de`, `it`,
 `es`); `ALBW_LANGUAGE=<fr|de|it|es|en or a 3DS code 0-11>` overrides it.
 
 **Portable mode:** create a folder named `lorule-data` next to the AppImage (or the program) and
-everything – saves, save states, settings, screenshots, logs – is kept in it. Or start with
+everything – saves, settings, screenshots, logs – is kept in it. Or start with
 `ALBW_DATA_DIR=/any/folder`.
 
 **Laptops with NVIDIA + Intel / AMD graphics:** the game picks the NVIDIA GPU by itself (it needs the
@@ -116,31 +115,9 @@ also works, or point `LORULE_TEXTURE_PACK=<folder>` at it. The folder is the one
 GPUs with little memory. Textures drawn by the game at run time are not replaced (as in Citra). Stereoscopic 3D
 (issue 1) is not part of this.
 
-## Save sets (speed runs)
-
-Keep several sets of save files and switch between them in the game. Make a folder `save-sets` next
-to the game's `save` folder (`~/.local/share/lorule/save-sets`) and put one folder per set in it
-(for example `Hyrule`, `TurtleLCastle`), each holding `Save_0.bin` to `Save_2.bin` and
-`SaveCommon.bin`. In the game press Esc > **File** > **Save set** to pick one, then **Load this save
-set** (press it twice). The current save files are backed up to `save-backup/<time>/` (only when they
-differ from the set), the set is copied in and the game restarts, so every attempt starts from the
-same files.
-
-## Debug tools
-
-Esc > **Debug** has the port's own test tools (the retail game has no debug menu):
-
-- **Warp**: pick an area and a room, then **Warp there**. Link appears at the room's first entry point.
-- **Enemy**: pick one of the enemies the current room has the data for, then **Spawn it next to Link**.
-- Logging, particles, fog, frame rate in the title bar and game speed.
-
-Warping and spawning can leave the story in an odd state: make a save state (F6) first, and do not
-save the game afterwards on a file you care about.
-
 ## Reporting a problem
 
-Press Esc in the game, then **Help > Copy log to clipboard** and paste it (Ctrl+V) into a new
-[issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an error
+Attach the log file (below) to a new [issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an error
 before a window opens, the AppImage shows the end of the log in a dialog (and copies it where
 `wl-copy` / `xclip` exist); on Windows the log is copied to the clipboard by itself. The log file:
 `~/.local/state/lorule/last-run.log` (AppImage, when not started from a terminal) or
@@ -182,7 +159,9 @@ and contributors, the matching decompilation of *A Link Between Worlds*, with au
 headers and matches by **[matthis](https://github.com/mmaupas/albw-decomp-ai)** and
 [Ghidra](https://github.com/NationalSecurityAgency/ghidra) output for the rest; its knowledge of the
 game is in the native layer's function notes. Lorule no longer contains or compiles decompiled code.
-Windowing, input and audio use [SDL3](https://www.libsdl.org/).
+Windowing, input and audio use [SDL3](https://www.libsdl.org/). The settings menu is the one from Trirod (the
+Echoes of Wisdom recomp) on [Dear ImGui](https://github.com/ocornut/imgui) (MIT, `third_party/imgui`), with the
+[Baloo 2](https://github.com/EkType/Baloo2) font (SIL Open Font License, `third_party/fonts/Baloo2`).
 
 ## License
 

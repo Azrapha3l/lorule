@@ -29,6 +29,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from coff_sym import Coff  # noqa: E402
+from ui_sources import UI_SOURCES, ui_flags, obj_name  # noqa: E402
 
 TARGET = "--target=i686-w64-windows-gnu"
 FPFLAGS = ["-msse2", "-mfpmath=sse", "-ffp-contract=off", "-fpcc-struct-return"]   # struct returns as on Linux i386
@@ -90,6 +91,10 @@ def compile_natives(a, keep):
         o = "%s/%s.o" % (nobj, s[:-2])
         flags = cflags(a, s)
         jobs.append((s, o, flags, hashlib.md5("\0".join(flags).encode()).hexdigest()))
+    nnat = len(jobs)
+    for s in UI_SOURCES:   # the Esc / F1 menu (ImGui): not part of the game's data lookup below
+        flags = ui_flags(s, [TARGET, *FPFLAGS, "-fno-stack-protector"], fwd(os.path.join(a.sdl, "include")))
+        jobs.append((s, obj_name(nobj, s), flags, hashlib.md5("\0".join(flags).encode()).hexdigest()))
 
     def one(j):
         s, o, flags, sig = j
@@ -107,8 +112,9 @@ def compile_natives(a, keep):
     if bad:
         sys.stderr.write("\n".join(bad[:5]) + "\n")
         sys.exit("link_pe: %d native sources failed to compile" % len(bad))
-    print("native objects: %d" % len(res))
-    return [o for o, _ in res]
+    print("native objects: %d (+ %d menu)" % (nnat, len(res) - nnat))
+    objs = [o for o, _ in res]
+    return objs[:nnat], objs[nnat:]
 
 
 def coff_names(objs, kinds):
@@ -193,7 +199,7 @@ def main():
     man = json.load(open(os.path.join(a.recomp, "manifest.json")))
     keep = {fwd(f) for f in man["native_files"]}
     objs = sorted(os.path.join(a.recomp, f) for f in os.listdir(a.recomp) if f.endswith(".o"))
-    natives = compile_natives(a, keep)
+    natives, ui_objs = compile_natives(a, keep)
 
     # game data from the ROM: the data symbols the native code uses, the recompiler's function starts
     open(os.path.join(B, "native_syms.txt"), "w").write("\n".join(sorted(coff_names(natives, "UW"))) + "\n")
@@ -217,7 +223,7 @@ def main():
     codeimage = assemble(cs, os.path.join(B, "codeimage.obj"))
 
     # what is still undefined -> tripwire stubs, relinked until nothing is
-    base_inputs = [gamedata, codeimage, *natives]
+    base_inputs = [gamedata, codeimage, *natives, *ui_objs]
     stub_c = os.path.join(B, "stubs.c")
     stub_o = os.path.join(B, "stubs.obj")
     open(stub_c, "w").write("/* empty */\n")   # from scratch: a stub must never shadow a new definition

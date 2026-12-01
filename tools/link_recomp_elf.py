@@ -31,6 +31,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools", "recomp"))
 import targets  # noqa: E402
+from ui_sources import UI_SOURCES, ui_flags, obj_name  # noqa: E402
 
 FPFLAGS = ["-msse2", "-mfpmath=sse", "-ffp-contract=off"]   # the 3DS VFP float model (no x87 excess precision, no FMA)
 PLATFORM_SRC = ["native/platform/platform.c", "native/platform/drmlease.c", "native/platform/lease_touch.c",
@@ -102,6 +103,11 @@ def main():
         o = os.path.join(nobj, s[:-2] + ".o")
         cmd = cflags + extra + ["-MMD", "-MF", o + ".d", "-c", s, "-o", o]
         jobs.append((s, o, cmd))
+    nnat = len(jobs)
+    sdl_inc = next((f[2:] for f in sdl_c if f.startswith("-I")), "native/include")
+    for s in UI_SOURCES:   # the Esc / F1 menu (ImGui): not part of the game's data lookup below
+        o = obj_name(nobj, s)
+        jobs.append((s, o, ui_flags(s, cc + list(FPFLAGS), sdl_inc) + ["-MMD", "-MF", o + ".d", "-c", s, "-o", o]))
 
     def stale(o, sig):
         if not os.path.exists(o) or not os.path.exists(o + ".cmd") or open(o + ".cmd").read() != sig:
@@ -133,8 +139,9 @@ def main():
         sys.stderr.write("%s:\n%s\n" % (s, err))
     if bad:
         sys.exit("link_recomp_elf: %d native sources failed to compile" % len(bad))
-    natives = [o for _, o, _ in jobs]
-    print("native objects: %d" % len(natives))
+    natives = [o for _, o, _ in jobs[:nnat]]
+    ui_objs = [o for _, o, _ in jobs[nnat:]]
+    print("native objects: %d (+ %d menu)" % (len(natives), len(ui_objs)))
 
     # game data from the ROM: data symbols the native code uses, the function starts of the recompiler
     nm = run([targets.tool("llvm-nm"), "-u", "--format=just-symbols", *natives])
@@ -168,7 +175,7 @@ def main():
     def link(extra_objs):
         rsp = os.path.join(B, "link.rsp")
         with open(rsp, "w") as fh:
-            for x in natives + game + asm + extra_objs:
+            for x in natives + ui_objs + game + asm + extra_objs:
                 fh.write('"%s"\n' % x.replace("\\", "/"))
         cmd = cc + ["-fuse-ld=lld", "-no-pie", "-o", a.out, "@" + rsp.replace("\\", "/"), *sdl_l, "-lm", "-lz",
                     "-lpthread", "-ldl", "-rdynamic",

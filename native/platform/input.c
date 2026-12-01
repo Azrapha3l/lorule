@@ -260,7 +260,7 @@ void input_defaults(InputConfig *c) {
         [IN_L] = "leftshoulder", [IN_R] = "rightshoulder", [IN_ZL] = "lefttrigger", [IN_ZR] = "righttrigger",
         [IN_START] = "start", [IN_SELECT] = "back",
         [IN_DUP] = "dpup", [IN_DDOWN] = "dpdown", [IN_DLEFT] = "dpleft", [IN_DRIGHT] = "dpright",
-        [IN_MENU] = "guide, leftstick&rightstick", [IN_SCREEN] = "rightstick",
+        [IN_MENU] = "guide, leftstick&rightstick, lefttrigger&righttrigger", [IN_SCREEN] = "rightstick",
     };
     for (int a = 0; a < IN_ACTION_COUNT; a++) {
         snprintf(c->key[a], IN_BIND_LEN, "%s", KEYS[a] ? KEYS[a] : "");
@@ -1129,4 +1129,11 @@ void input_capture_reset(void) {
     pthread_mutex_lock(&in_mu);
     in_cap_new = 0;
     pthread_mutex_unlock(&in_mu);
+}
+
+/* the controller the game reads: the Esc menu (native/ui/menu_ui.cpp) navigates with the same one */
+void *input_active_gamepad(void) {
+    for (int i = 0; i < in_npads; i++)
+        if (in_pads[i].id == in_active_id) return in_pads[i].gp;
+    return in_npads ? in_pads[0].gp : NULL;
 }
