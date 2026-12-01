@@ -13,10 +13,9 @@ The launcher only prepares; the game is then started from the folder:
   <folder>/config/              settings (config/state: logs, crash log)
 
 Steps: 1 toolchain + SDL3 / zlib (tools/win_deps.py, downloaded once, SHA-256 checked) -> 2 verify
-the ROM and extract it (tools/extract_code.py --game-dir) -> 3 function
-signatures (tools/build_decomp.py --sources-only: the decomp's C prototypes, nothing compiled) ->
-4 recompile the ROM's .code to C and compile it (tools/recomp/build_game.py) -> 5 link lorule.exe with
-the game data generated from the ROM (tools/link_pe.py --recomp) -> 6 saves/, config/.
+the ROM and extract it (tools/extract_code.py --game-dir) -> 3 find the functions in the ROM's .code,
+recompile them to C and compile it (tools/recomp/build_game.py; no decompilation input) -> 4 link
+lorule.exe with the game data generated from the ROM (tools/link_pe.py --recomp) -> 5 saves/, config/.
 Nothing from the ROM leaves this PC; re-run Prepare after updating the launcher.
 """
 import argparse
@@ -46,8 +45,6 @@ def steps(rom, out, jobs):
         ("Verify and extract the ROM", [py, t("extract_code.py"), rom, "--region-out",
                                         os.path.join(ROOT, "build", "rom", "region"),
                                         "--game-dir", os.path.join(out, "game")]),
-        ("Function signatures", [py, t("build_decomp.py"), "--arch", "windows", "--snapshot",
-                                 os.path.join(ROOT, "decomp"), "--sources-only", "--jobs", str(jobs)]),
         ("Recompile the game code", [py, os.path.join(ROOT, "tools", "recomp", "build_game.py"),
                                      "--jobs", str(jobs)]),
         ("Link lorule.exe", [py, t("link_pe.py"), "--jobs", str(jobs), "--recomp",

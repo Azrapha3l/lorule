@@ -35,7 +35,7 @@
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
 
-static const struct { uintptr_t base; size_t size; } AREA[PMEM_COUNT] = {
+static struct { uintptr_t base; size_t size; } AREA[PMEM_COUNT] = {
     [PMEM_HEAP] = {0x40000000u, 0x04000000u},
     [PMEM_DEVICE] = {0x44000000u, 0x04000000u},
     [PMEM_ARENA] = {0x48000000u, 0x10000000u},
@@ -67,9 +67,18 @@ static void pmem_commit_rw(void *p, size_t size) {
         runtime_fatal("pmem: commit failed at %p (+%#zx)", p, size);
 }
 
+#ifdef ALBW_NATIVE_PE
+extern uint8_t *rt_low_base;   /* runtime/pe_gamedata.c: set when the game is the recompiled ROM code */
+#endif
+
 void pmem_init(void) {
     if (g_fixed >= 0) return;
     g_fixed = !getenv("ALBW_PMEM_OFF");
+#ifdef ALBW_NATIVE_PE
+    /* recompiled game code uses the 3DS heap address as a literal (00100F68 puts sead's RootHeap at
+     * 0x08040000): the heap sits at its 3DS address 0x08000000 (free: the exe is based at 0x60000000) */
+    if (rt_low_base) AREA[PMEM_HEAP].base = 0x08000000u;
+#endif
     for (int i = 0; i < PMEM_COUNT; i++) {
         void *p = g_fixed ? pmem_reserve_at((void *)AREA[i].base, AREA[i].size) : NULL;
         if (!p) {

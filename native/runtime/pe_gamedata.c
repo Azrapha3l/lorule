@@ -32,6 +32,10 @@ __attribute__((constructor(101))) static void albw_pe_gamedata_init(void) {
          * of it (reserved, never committed) so a host pointer is never "converted". */
         if (!VirtualAlloc((void *)0x14000000, 0x08000000, MEM_RESERVE, PAGE_NOACCESS))
             fprintf(stderr, "fcram guard: cannot reserve 0x14000000 (error %lu)\n", GetLastError());
+        /* VRAM 0x1F000000..0x1F600000: game code uses the 3DS address as a literal; reserved now, before
+         * the graphics driver loads and may take the range, committed by native/sdk/gfx.c */
+        if (!VirtualAlloc((void *)0x1F000000, 0x00600000, MEM_RESERVE, PAGE_NOACCESS))
+            fprintf(stderr, "vram: cannot reserve 0x1F000000 (error %lu)\n", GetLastError());
         enum { LOSZ = 0x006B0000 };
         size_t n = (size_t)(uintptr_t)albw_pe_code_size;
         uint8_t *at = VirtualAlloc(NULL, LOSZ, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);

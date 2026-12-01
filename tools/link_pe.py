@@ -275,7 +275,7 @@ def main():
     os.chdir(ROOT)
     a.region = a.region or (open("build/rom/region").read().strip() if os.path.exists("build/rom/region") else "usa")
     a.code = a.code or "build/rom/%s_code.bin" % a.region
-    for p, what in ((a.report, "run tools/build_decomp.py --arch windows --snapshot decomp first"),
+    for p, what in (() if a.recomp else ((a.report, "run tools/build_decomp.py --arch windows --snapshot decomp first"),)) + (
                     (a.code, "extract the game code from your ROM first (tools/extract_code.py)"),
                     (os.path.join(a.sdl, "lib", "libSDL3.dll.a"), "SDL3 MinGW development package missing"),
                     (os.path.join(a.zlib, "lib", "libz.a"), "static zlib missing")):
@@ -283,7 +283,8 @@ def main():
             sys.exit("link_pe: %s not found: %s" % (p, what))
     B = a.work or os.path.dirname(a.out) or "."
     os.makedirs(B, exist_ok=True)
-    report = json.load(open(a.report))
+    # recompiled game: no decomp objects (the report, if any, is not used)
+    report = json.load(open(a.report)) if not a.recomp else {"objects": []}
     objs = report["objects"]
     if a.recomp:
         man = json.load(open(os.path.join(a.recomp, "manifest.json")))
@@ -298,7 +299,7 @@ def main():
     open(os.path.join(B, "native_syms.txt"), "w").write("\n".join(syms) + "\n")
     pool = set()
     rx = re.compile(r"&DAT_00[1-6][0-9a-f]{5}\b")
-    for d in ("build/decomp-windows/ghidra_fallback", "build/decomp-windows/src", "native/game", "native/robust",
+    for d in [] if a.recomp else ("build/decomp-windows/ghidra_fallback", "build/decomp-windows/src", "native/game", "native/robust",
               "native/gameplay", "native/sdk", "native/compilefix", "native/hot", "native/framework", "native/core",
               "native/route"):
         for base, _, files in os.walk(d):
@@ -308,12 +309,17 @@ def main():
                         pool.update(x[1:] for x in rx.findall(open(os.path.join(base, f), errors="replace").read()))
                     except OSError:
                         pass
-    if os.path.exists("decomp/addr_taken.txt"):
+    if a.recomp:   # only the native sources this build compiles
+        for f in man["native_files"]:
+            pool.update(x[1:] for x in rx.findall(open(f, errors="replace").read()))
+    elif os.path.exists("decomp/addr_taken.txt"):
         pool.update(open("decomp/addr_taken.txt").read().split())
     open(os.path.join(B, "addr_taken_pool.txt"), "w").write("\n".join(sorted(pool)) + "\n")
     gd = ["--decomp", "decomp"] if a.region == "usa" else ["--map", "decomp/eu_usa_map.json"]
+    if a.recomp:   # function starts from the recompiler (found in the ROM's code), not the decomp's list
+        gd = ["--starts", os.path.join(a.recomp, "manifest.json")]
     r = run([sys.executable, "tools/gen_data.py", "--coff", "--addr-taken", os.path.join(B, "addr_taken_pool.txt"),
-             "--code", a.code, "--report", a.report, *gd, "--extra", os.path.join(B, "native_syms.txt"),
+             "--code", a.code, "--report", os.path.join(B, "no-report.json") if a.recomp else a.report, *gd, "--extra", os.path.join(B, "native_syms.txt"),
              "--out", os.path.join(B, "gamedata.s")])
     print(r.stdout.strip().splitlines()[-1])
     if a.recomp:   # relocated decomp starts: the data names func_<guess>, the recompiled entry is func_<USA>

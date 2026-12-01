@@ -39,7 +39,6 @@ from swap import arm_slots, proto, remap_word, CTY, RO, END  # noqa: E402
 OUT = os.path.join(ROOT, "build", "recomp", "game")
 TOOLCHAIN = os.path.join(ROOT, "build", "toolchains", "llvm-mingw-20261117-ucrt-x86_64", "bin")
 DEFAULT_KEEP = ["native/sdk", "native/audio", "native/runtime", "native/render", "native/platform",
-                "native/game/func_00100F68.c",
                 "native/core/crt_thumb.c"]   # C library helpers whose start-up (locale, ctype) the entry does not run
 RTY = {"v": "void", "w": "uint32_t", "f": "float", "d": "double", "q": "uint64_t"}
 
@@ -129,19 +128,43 @@ def main():
     ap.add_argument("--keep", action="append", default=None)
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--per-file", type=int, default=100)
+    ap.add_argument("--starts", choices=("rom", "decomp"), default="rom",
+                    help="function starts: found from the code (rom, discover.py) or the decomp's list")
     a = ap.parse_args()
     keep = a.keep or DEFAULT_KEEP
     t0 = time.time()
     os.makedirs(OUT, exist_ok=True)
     code = Code(open(os.path.join(ROOT, "build", "rom", "usa_code.bin"), "rb").read())
     dec = os.path.abspath(os.path.join(ROOT, "decomp"))
-    # recompiled entries are named by their USA address (a few decomp names are relocated starts)
-    fn_of = {s: "func_%08X" % s for s in gamecode.function_symbols("usa", dec)}
-    fixes = gamecode.usa_start_fixes(dec)
+    if a.starts == "rom":
+        # function starts found from the code itself (discover.py); no decompilation input
+        import discover
+        d_arm, d_thumb = discover.function_starts(code.data)
+        fn_of = {s: "func_%08X" % s for s in d_arm + d_thumb}
+        fixes, jobs = {}, {}
+    else:
+        # recompiled entries are named by their USA address (a few decomp names are relocated starts)
+        fn_of = {s: "func_%08X" % s for s in gamecode.function_symbols("usa", dec)}
+        fixes = gamecode.usa_start_fixes(dec)
+        jobs = {int(x[0], 16): p for p, x in json.load(open(os.path.join(dec, "jobs.json"))) if len(x) == 1}
+        d_thumb = []
     stale = {g for r, (e, g) in fixes.items() if g != r}
-    starts = sorted(s for s in fn_of if 0x100000 <= s < 0x693000 and s not in stale)
     native, native_files = native_defs(keep)
-    jobs = {int(x[0], 16): p for p, x in json.load(open(os.path.join(dec, "jobs.json"))) if len(x) == 1}
+    if a.starts == "rom":
+        # game functions only native code calls (memory.c -> func_001013C4): the code has no reference
+        # the scan could see, so every func_<ADDR> a kept native source names is a start too
+        for f in native_files:
+            for m in re.finditer(r"\bfunc_([0-9A-F]{8})\b", open(f, errors="replace").read()):
+                x = int(m.group(1), 16)
+                if 0x100000 <= x < 0x693000 and x not in fn_of and x not in native:
+                    fn_of[x] = "func_%08X" % x
+                    if x % 4:
+                        d_thumb.append(x)
+        # natively replaced functions (SDK wrappers around svc, ...) end the function before them
+        for x in native:
+            if 0x100000 <= x < 0x693000 and x not in fn_of:
+                fn_of[x] = "func_%08X" % x
+    starts = sorted(s for s in fn_of if 0x100000 <= s < 0x693000 and s not in stale and s not in d_thumb)
 
     def decomp_src(addr):
         p = jobs.get(addr)
@@ -151,7 +174,7 @@ def main():
             return ""
 
     # translate: ARM first, Thumb callees after (coverage.py's rules)
-    bodies, calls_of, failed, thumb_seeds = {}, {}, {}, set()
+    bodies, calls_of, failed, thumb_seeds = {}, {}, {}, set(d_thumb)
     # Thumb functions referenced from the game data (callbacks, tables): odd code addresses there
     for p in range(0x693000, 0x6FF000 + 0x289F0, 4):
         w = code.word(p)
@@ -191,14 +214,26 @@ def main():
         return body, fn
     def translate_ext(s, end, cls, bounds):
         """translate(); a guessed start inside the function cuts it short: extend past its jump table"""
-        for _ in range(8):
+        for _ in range(256):
             try:
                 return translate(s, end, cls)
             except Unsupported as e:
                 m = re.search(r"jump table entry \d+ -> ([0-9A-F]{8}) outside the function", str(e))
                 tgt = int(m.group(1), 16) if m else 0
                 if not (end <= tgt < 0x693000):
-                    raise
+                    # starts found from the code may miss the next function's start, so the range runs
+                    # on into data: end the function after its last return / branch before the failure
+                    at = re.match(r"([0-9A-F]{8}):", str(e))
+                    x = int(at.group(1), 16) if at else 0
+                    if a.starts != "rom" or cls is not Fn or not (s < x <= end):
+                        raise
+                    t = (x - 4) & ~3
+                    while t >= s and not discover._term(code.word(t)):
+                        t -= 4
+                    if t < s or t + 4 >= end:
+                        raise
+                    end = t + 4
+                    continue
                 j = bisect.bisect_right(bounds, tgt)
                 end = bounds[j] if j < len(bounds) else 0x693000
         raise Unsupported("jump table: function end not found")
@@ -223,6 +258,12 @@ def main():
     # call targets the function list does not know (reached only by bl): ARM functions of their own,
     # translated in turn until no new callee appears
     arm_seen = set()
+    loose = set()
+    if a.starts == "rom":
+        # every other address a word points at that could start a function: translated too, so a pointer
+        # gen_data.py leaves raw (it looked like a constant) still has a body (discover.loose_targets)
+        loose = {x for x in discover.loose_targets(code.data) if not x & 1} - set(fn_of) - set(native)
+        calls_of[-1] = loose
     while True:
         known = set(bodies) | set(failed) | set(native) | thumb_seeds
         new = sorted({c for cs in calls_of.values() for c in cs} - known - arm_seen)
@@ -237,7 +278,10 @@ def main():
                 bodies[s], calls_of[s] = body, fn.calls
                 thumb_seeds |= fn.thumb_calls
             except Unsupported as e:
-                failed[s] = str(e)
+                if s not in loose:   # a loose target that does not translate was most likely no function
+                    failed[s] = str(e)
+    calls_of.pop(-1, None)
+    print("loose pointer targets: %d, translated %d" % (len(loose), len(loose & set(bodies))))
     bounds = sorted(set(starts) | thumb_seeds)
     # Thumb evidence (blx targets, odd pointers) wins over a failed ARM attempt at a guessed start
     thumb_failed = set()
@@ -405,7 +449,10 @@ def main():
     files.append(p)
     json.dump({"failed": {"%08X" % k: v for k, v in failed.items()}, "missing": ["%08X" % m for m in missing],
                "renames": {"%08X" % g: "%08X" % r for r, (e, g) in fixes.items() if g != r},
-               "native_files": [os.path.relpath(f, ROOT).replace("\\", "/") for f in native_files]},
+               "native_files": [os.path.relpath(f, ROOT).replace("\\", "/") for f in native_files],
+               # every function with an entry (translated or native): gen_data.py --starts turns data
+               # words holding one of these addresses into function pointers
+               "starts": ["%08X" % s for s in sorted(set(bodies) | {n for n in native if 0x100000 <= n < 0x693000})]},
               open(os.path.join(OUT, "manifest.json"), "w"), indent=1)
 
     # ---------------------------------------------------------------- compile

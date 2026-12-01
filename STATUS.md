@@ -81,6 +81,26 @@ the 1230 static constructors, enters game main and `nngxInitialize`.
   third_party: Git-tracked files only). A Prepare from that folder alone (toolchain linked in) built a
   working lorule.exe; its link has 15 decomp pool names instead of 63909 (those were leftovers of the
   decomp build in the checkout). The frozen exe starts every tool process without a console window.
+  2026-12-01, full recompilation (no decomp input; built and reached the title with decomp/ and
+  build/decomp-windows absent; gameplay not yet user-tested):
+  - tools/recomp/discover.py finds function starts in the ROM's .code: entry, bl/blx targets, the
+    start-up constructor/initialiser tables, and words that point at a function start (literal-pool
+    words code loads, prologue targets, runs of code pointers incl. {fn,0} member-pointer pairs, lone
+    .rodata/.data words in a struct context); switch tables (`ldr pc,[pc,rM,lsl#2]`) are skipped.
+    92.5% of the decomp's list, 21 starts it did not have. build_game.py adds every func_<ADDR> the kept
+    native sources name, native addresses as boundaries, and translates loose pointer targets too.
+  - gen_data.py --starts decides per word (discover.Scan.pointer_word) which data words are function
+    pointers: vs the decomp build, 4 better (3 former albw_missing_fn slots, 1 vtable slot), 17 real
+    pointers left raw (they still dispatch through the guest table), no constants converted.
+  - A missing next start let a function run into data: build_game ends it after its last return/branch
+    before the failing word. gen_data's COFF output dropped symbol definitions after .bss (pre-existing).
+  - The start-up 00100F68 is recompiled (native/game/func_00100F68.c, Ghidra C, no longer used): the
+    heap is at its 3DS address 0x08000000 (pmem.c, recomp only) and VRAM 0x1F000000 is reserved at
+    process start (pe_gamedata.c) and committed by gfx.c. eft.c names two pool words by USA address
+    (pool_<ADDR>). Prototypes come only from native declarations; the launcher's "Function signatures"
+    step is gone (Prepare: 4 steps).
+  - Open: Linux recompiled build; deleting decomp/ and the decomp-era native code; 26 functions fail
+    to translate (20 before), 25 callees without a body.
   More fixes that got it there:
   - Pool words / adr naming: recompiled entries are named `func_<USA addr>`; 4 relocated decomp starts
     (gamecode.usa_start_fixes) had decomp names pointing at the wrong function (an empty ctor instead of

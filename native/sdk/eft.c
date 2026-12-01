@@ -93,7 +93,7 @@ static int eft_off(void) {
     return &g_dbg_eft_off ? g_dbg_eft_off : env;
 }
 
-extern uint32_t DAT_002e3d9c;   /* literal pool: the address of the pointer to the fog-holding scene object */
+extern uint32_t pool_002E3DC0;   /* literal pool: the address of the pointer to the fog-holding scene object */
 uint32_t func_002E39E8(uint32_t self, uint32_t pass, uint32_t arg) {
     uint32_t p0 = 0, p1 = 0;
     func_006003D8(0x208, &p0);
@@ -105,7 +105,7 @@ uint32_t func_002E39E8(uint32_t self, uint32_t pass, uint32_t arg) {
        words through the translator here (the values are the game's own, so repeating them is harmless). */
     if (pass == 0 && !eft_off() && getenv("ALBW_EFT_FOG_OFF") == NULL) {
         static uint32_t fogbuf[4 + 132];
-        uint32_t obj = DAT_002e3d9c ? G32(DAT_002e3d9c, 0) : 0, fp = obj ? G32(obj, 0x18) : 0;
+        uint32_t obj = pool_002E3DC0 ? G32(pool_002E3DC0, 0) : 0, fp = obj ? G32(obj, 0x18) : 0;
         if (fp) {
             const uint8_t *c = (const uint8_t *)GA(fp);
             uint32_t col; memcpy(&col, c + 2, 4);
@@ -134,16 +134,16 @@ uint32_t func_002E39E8(uint32_t self, uint32_t pass, uint32_t arg) {
 
 /* USA 003F8250: one emitter set's calc + draw (from 002E3DF4 every frame and 002E39E8 per pass).
  * The emitter draws write into the eft library's own command cursor - the struct the literal-pool
- * word DAT_003ef2d4 points to ([0] current pointer, [1] pending batched draws; 003EF244 flushes),
+ * word pool_003EF2F4 points to ([0] current pointer, [1] pending batched draws; 003EF244 flushes),
  * double-buffered per group by 002E3DF4 and run later from the main list - not through
  * CURRENT_BUFADDR. The words this call wrote are [a, returned pointer): `a` is the caller's command
  * pointer in the current half of the double buffer (the cursor before the call is still in the other
  * half). The cursor bracket remains a fall-back. */
-extern uint32_t DAT_003ef2d4;
+extern uint32_t pool_003EF2F4;
 int32_t func_003F8250__decomp(uint32_t sys, uint32_t a, uint32_t b, uint32_t c);
 
 int32_t func_003F8250(uint32_t sys, uint32_t a, uint32_t b, uint32_t c) {
-    uint32_t cur = DAT_003ef2d4;
+    uint32_t cur = pool_003EF2F4;
     uint32_t c0 = cur ? G32(cur, 0) : 0;
     int32_t r = func_003F8250__decomp(sys, a, b, c);
     uint32_t c1 = cur ? G32(cur, 0) : 0;

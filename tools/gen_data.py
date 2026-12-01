@@ -33,6 +33,7 @@ END = BSS + BSS_SIZE
 # at fixed addresses (ALBW_GAMEDATA_*): every pointer into the game data (vtables, tables, strings,
 # globals) then has the same value in every build, so save states survive relinks (ss_convert.c).
 SECTIONS = [("ro", RO, RO_SIZE, ".albw_ro"), ("data", DATA, DATA_SIZE, ".albw_rw")]
+USA_POOL_NAME = re.compile(r"^pool_([0-9A-F]{8})$")   # literal-pool word at a USA code address
 POOL_NAME = re.compile(r"^(?:[a-z]*Ram|DAT_|PTR_)([0-9a-f]{8})$")
 # any other name that ends in an 8-digit address (str_00694EBC, gTable_006F0000, ...)
 LABEL_NAME = re.compile(r"^(?:[su]_.*_|_DAT_)([0-9a-f]{8})$")  # Ghidra full-analysis labels (EU addresses)
@@ -237,8 +238,8 @@ def coff_asm(lines):
                 continue
             out.append('    .section %s,"%s"' % (sec_map.get(name, name), "dw" if "w" in flags else "dr"))
             continue
-        if skip_zi:
-            continue
+        if skip_zi and not s.startswith((".globl", ".set")):
+            continue   # .bss contents (label, .zero); symbol definitions that follow it still count
         m = re.match(r"^\.globl (\S+)$", s)
         if m:
             name = {"albw_ro": "albw_ro_image", "albw_data": "albw_data_image"}.get(m.group(1), m.group(1))
@@ -276,6 +277,8 @@ def main():
     ap.add_argument("--report", default=os.path.join(ROOT, "build", "decomp", "report.json"))
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "data", "gamedata.s"))
     ap.add_argument("--coff", action="store_true", help="i386 COFF assembly for the Windows PE link")
+    ap.add_argument("--starts", help="tools/recomp/build_game.py manifest.json: its function starts replace "
+                    "the decomp's list (recompiled game)")
     a = ap.parse_args()
     global COFF
     COFF = a.coff
@@ -290,9 +293,17 @@ def main():
     if region == "usa" and a.map:
         ap.error("--map is for EU code; omit it when --code is a USA build")
     map_path = a.map or os.path.join(a.decomp, "eu_usa_map.json")
-    fn_of = function_symbols(region, a.decomp, a.map)
+    scan = None
+    if a.starts:
+        fn_of = {int(x, 16): "func_%s" % x for x in json.load(open(a.starts))["starts"]}
+        import sys
+        sys.path.insert(0, os.path.join(ROOT, "tools", "recomp"))
+        import discover
+        scan = discover.Scan(code)   # which words are function pointers is decided per word
+    else:
+        fn_of = function_symbols(region, a.decomp, a.map)
 
-    unresolved = dict(json.load(open(a.report))["unresolved"])
+    unresolved = dict(json.load(open(a.report))["unresolved"]) if os.path.exists(a.report) else {}
     if a.extra and os.path.exists(a.extra):
         for name in open(a.extra).read().split():
             unresolved.setdefault(name, 1)
@@ -327,7 +338,7 @@ def main():
 
     def word(addr, w):
         """Assembly for the 4-byte word w stored at addr."""
-        if TEXT <= w < text_end and w in fn_of:
+        if TEXT <= w < text_end and w in fn_of and (scan is None or scan.pointer_word(addr)):
             return ".long %s" % fn_of[w]
         r = section_ref(w)
         if r:
@@ -424,11 +435,19 @@ def main():
             ndata += 1
             continue
         m = ADDR_NAME.match(sym)
-        if m and not POOL_NAME.match(sym) and not sym.startswith("func_"):
+        if m and not POOL_NAME.match(sym) and not USA_POOL_NAME.match(sym) and not sym.startswith("func_"):
             r = section_ref(int(m.group(1), 16))
             if r:
                 out += ["    .globl %s" % sym, "    .set %s, %s" % (sym, r)]
                 ndata += 1
+            continue
+        m = USA_POOL_NAME.match(sym)
+        if m and TEXT <= int(m.group(1), 16) < text_end:
+            # pool_<USA ADDR>: a literal-pool word named by its USA address (no EU map involved)
+            addr = int(m.group(1), 16)
+            out += ["    .section .rodata.albw_pool,\"a\"", "    .p2align 2", "    .globl %s" % sym,
+                    "%s:" % sym, "    " + word(addr, rd(addr)), "    .long 0x%08X" % rd(addr + 4)]
+            npool += 1
             continue
         m = POOL_NAME.match(sym)
         if m:
