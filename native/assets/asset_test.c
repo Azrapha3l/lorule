@@ -440,7 +440,7 @@ int main(int argc, char **argv) {
                 for (int j = 0; j < sf.shader_count; j++)
                     if (sf.shaders[j].dvlb == sh->dvlb) printf(" %d", sf.shaders[j].program_index);
                 printf("\n");
-                const char *dd = getenv("ALBW_DUMP_DVLB"); /* write each distinct DVLB (disassembly: tools/pica_disasm.py) */
+                const char *dd = getenv("ALBW_DUMP_DVLB"); /* write each distinct DVLB (disassemble with a PICA200 shader disassembler) */
                 if (dd && sh->name) {
                     char path[600];
                     snprintf(path, sizeof path, "%s/%s.dvlb", dd, strchr(sh->name, '@') ? strchr(sh->name, '@') + 1 : sh->name);

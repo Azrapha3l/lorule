@@ -92,14 +92,12 @@ On-screen buttons sit below the screens; MENU opens the same menu as Esc on PC. 
 over between versions; save states do not. Build it yourself with `packaging/android/build_apk.sh`
 after `python3 tools/build_decomp.py --snapshot decomp --arch android` (needs the Android SDK and NDK).
 
-### Windows (experimental legacy loader)
+### Windows
 
-The current `windows/build_windows.sh` package is produced on Linux and runs a separate Linux ELF
-through a custom Windows loader. It is experimental and has only reached the title and file select
-under Wine. The project target is a Windows PE executable with the game code included, buildable on
-Windows without WSL or a Linux ELF payload. The current loader package does not meet that target.
-See [windows/README.md](windows/README.md) for the existing implementation and [ROADMAP.md](ROADMAP.md)
-for the port milestone.
+Run `Lorule Launcher.exe`, pick your decrypted `.3ds` and a folder, press Prepare, then Play. The
+launcher extracts the ROM, recompiles its game code into a native Windows program (`lorule.exe`) on
+your PC, and creates `saves\` and `config\` next to it. Nothing from the ROM leaves your PC. Building
+the launcher and its distribution folder: [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Controls
 
@@ -206,8 +204,8 @@ houses, items, enemies, combat; the Eastern Palace and its boss (Yuga, wall merg
 painting); late-game saves load (Death Mountain, Lorule).
 
 Known problems: the Fire / Tornado Rod effects were drawn wrongly or skipped until v0.2.14 (Fire Rod checked, Tornado Rod not yet); some effects and cutscenes
-are still wrong; most dungeons after the Eastern Palace are untested. Full list:
-[MISSING.md](MISSING.md). Please report what you find.
+are still wrong; most dungeons after the Eastern Palace are untested. Current state:
+[STATUS.md](STATUS.md). Please report what you find.
 
 ## How it works (short)
 

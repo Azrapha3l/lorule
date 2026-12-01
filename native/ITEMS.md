@@ -2,7 +2,7 @@
 
 The game's item table: a BYAML array of 97 entries; these are the item names in its string table
 (the rest are model files `Actor/*.bch` and attribute keys). Variants: plain = owned, `Lv2` = upgraded,
-`ItemRental*` = rented from Ravio. Test saves: tools/item_save.py (save layout there).
+`ItemRental*` = rented from Ravio. Save layout: see the save notes below.
 
 - BadgeBee
 - Bee

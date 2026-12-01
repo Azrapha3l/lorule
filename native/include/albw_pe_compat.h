@@ -71,7 +71,7 @@ static inline long albw_pe_sysconf(int name) { return name == _SC_PAGESIZE ? 409
 #define sysconf albw_pe_sysconf
 /* OpenGL entry points are __stdcall on Windows (the callee pops its arguments); the native layer
  * calls them through plain cdecl pointers. Every pointer SDL_GL_GetProcAddress hands out becomes a
- * cdecl -> stdcall thunk (win_posix.c, as windows/loader.c did for the ELF build). */
+ * cdecl -> stdcall thunk (win_posix.c). */
 #define SDL_GL_GetProcAddress albw_pe_GL_GetProcAddress
 /* winpthreads measures pthread_cond_timedwait deadlines on CLOCK_REALTIME whatever
  * pthread_condattr_setclock asked for; the native layer's timed waits (audio/output.c,

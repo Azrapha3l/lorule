@@ -1,4 +1,0 @@
-# enemy profiles left out of Esc > Debug > Enemy: "name reason" (spawn test, areas of enemy_packs.txt)
-EnemySandBoss needs its stage placement (rail): crashes when spawned (EU 22141C reads rail point 4)
-EnemySandBossChild is not created when spawned alone
-EnemyIronBall needs a rail placed in the room: crashes without one (EU 2758CC reads rail 0)

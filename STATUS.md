@@ -304,6 +304,9 @@ differing functions and every address in `native/`).
 
 ## Windows build (experimental)
 
+> Historical: this legacy loader package (`windows/`) was removed on 2026-12-01; the native PE build
+> (Lorule Launcher, top of this file) replaces it.
+
 `windows/build_windows.sh` (run on Linux) → `build/ALBW-windows.zip`. `ALBW.exe` loads the Linux
 i386 program like Linux's own loader would and gives it Windows versions of the C library, pthread
 and POSIX calls; SDL3.dll; a bundled Mesa OpenGL fallback. Details: [windows/README.md](windows/README.md).

@@ -1,4 +1,4 @@
-/* Emulated thread-local storage for the Windows and Android builds (windows/README.md).
+/* Emulated thread-local storage for the Android build (and the earlier legacy Windows loader build).
  *
  * The Windows variant compiles the native layer with -femulated-tls: every _Thread_local variable
  * (sdk/os.c, runtime/intrinsics.c) is reached through __emutls_get_address(control) instead of the

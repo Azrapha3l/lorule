@@ -10,7 +10,7 @@
  * (The player-action thunks 0028FBF0 .. 002923B0, 0049D4A0 and 0021AEFC already had native versions.)
  *
  * Longer fall-through functions (their own work, then the fall-through) get individual rewrites:
- * native/compilefix/func_00168E00.c. The rest are listed in BOOT_LOG 123 / MISSING.md. */
+ * native/compilefix/func_00168E00.c. The rest are listed in BOOT_LOG 123. */
 #include <stdint.h>
 #include <string.h>
 
