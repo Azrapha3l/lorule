@@ -150,24 +150,42 @@ static LayoutRect pixel_align(LayoutRect r) {
 
 void layout_compute(const LayoutConfig *c, int ww, int wh, Layout *l) {
     if (c->single_screen) {
-        /* the top screen fills the window; the bottom one, when up, is laid over its middle (85% of
-           the top screen's height, drawn in front: touch / clicks go to it), so the scene stays in
-           view behind it (a text box saying "tap ... on your Touch Screen" stays readable) */
+        /* one screen at a time: the top screen fills the window; the bottom one, when up, fills it in turn.
+           ss_slide (0..1) is how far the bottom screen has slid up from below the window over the top one
+           (platform.c animates it), ss_info (0..1) how much it has made room for the info panel: a part of
+           the top screen (the game's item descriptions while the bottom screen is up) shown beside it */
         LayoutConfig d = *c;
         d.show_bottom = 0;
         d = single_as_preset(&d);
         layout_compute(&d, ww, wh, l);
-        if (c->show_bottom) {
-            const LayoutRect *t = &l->r[LAYOUT_SCREEN_TOP];
-            int nw, nh;
-            layout_native_size(LAYOUT_SCREEN_BOTTOM, &nw, &nh);
-            float sc = fminf_(t->w * 0.85f / nw, t->h * 0.85f / nh);
-            float w = nw * sc, h = nh * sc;
-            l->r[LAYOUT_SCREEN_BOTTOM] = pixel_align((LayoutRect){t->x + (t->w - w) / 2, t->y + (t->h - h) / 2, w, h});
-            l->visible[LAYOUT_SCREEN_BOTTOM] = 1;
-            l->order[0] = LAYOUT_SCREEN_TOP;
-            l->order[1] = LAYOUT_SCREEN_BOTTOM;
+        l->info = (LayoutRect){0, 0, 0, 0};
+        float slide = c->ss_slide < 0 ? 0 : c->ss_slide > 1 ? 1 : c->ss_slide;
+        if (slide <= 0.0f) return;
+        int nw, nh;
+        layout_native_size(LAYOUT_SCREEN_BOTTOM, &nw, &nh);
+        float k0 = fminf_((float)l->ww / nw, (float)l->wh / nh);
+        if (c->integer_scale && k0 >= 1.0f) k0 = floorf_(k0);
+        LayoutRect b0 = {(l->ww - nw * k0) / 2, (l->wh - nh * k0) / 2, nw * k0, nh * k0}, b = b0;
+        float info = c->ss_info < 0 ? 0 : c->ss_info > 1 ? 1 : c->ss_info;
+        float dy = (1.0f - slide) * l->wh;
+        if (info > 0.0f) {
+            /* panel at 3/4 of the bottom screen's scale, a small gap, both centred together */
+            float k = fminf_((float)l->wh / nh, l->ww / (nw + 8 + LAYOUT_INFO_W * 0.75f));
+            if (k > k0) k = k0;
+            float pw = LAYOUT_INFO_W * 0.75f * k, ph = LAYOUT_INFO_H * 0.75f * k;
+            float x0 = (l->ww - (nw + 8) * k - pw) / 2;
+            LayoutRect b1 = {x0, (l->wh - nh * k) / 2, nw * k, nh * k};
+            b = (LayoutRect){b0.x + (b1.x - b0.x) * info, b0.y + (b1.y - b0.y) * info,
+                             b0.w + (b1.w - b0.w) * info, b0.h + (b1.h - b0.h) * info};
+            float px1 = b1.x + b1.w + 8 * k;
+            l->info = pixel_align((LayoutRect){l->ww + (px1 - l->ww) * info, b1.y + (b1.h - ph) / 2 + dy, pw, ph});
         }
+        b.y += dy;
+        l->r[LAYOUT_SCREEN_BOTTOM] = pixel_align(b);
+        l->visible[LAYOUT_SCREEN_BOTTOM] = 1;
+        l->visible[LAYOUT_SCREEN_TOP] = slide < 1.0f;
+        l->order[0] = LAYOUT_SCREEN_TOP;
+        l->order[1] = LAYOUT_SCREEN_BOTTOM;
         return;
     }
     memset(l, 0, sizeof *l);

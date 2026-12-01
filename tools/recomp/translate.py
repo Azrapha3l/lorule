@@ -13,6 +13,14 @@ are host addresses (identity mapping): memory access is a plain load / store.
 """
 import struct
 
+# Lines run on entry to a game function, for the platform layer (native/): which state the game is in.
+ENTRY_HOOKS = {
+    # the player update (this = Link): runs while the field runs, not while Gear / Items / Pause stop it
+    # (platform.c: single-screen mode, ALBW_ROUTE)
+    0x001EA96C: "{ extern void *albw_dbg_player; extern unsigned albw_player_updates; "
+                 "albw_dbg_player = (void *)(uintptr_t)ctx->r[0]; albw_player_updates++; }",
+}
+
 COND = ["z", "!z", "c", "!c", "n", "!n", "v", "!v", "(c && !z)", "(!c || z)", "(n == v)", "(n != v)",
         "(!z && n == v)", "(z || n != v)", None, None]
 
@@ -664,6 +672,8 @@ class Fn:
         out = ["void f_%08X(Ctx *ctx) {" % self.start,
                "  RT_LOCALS();",
                "  RT_LOAD();"]
+        if self.start in ENTRY_HOOKS:
+            out.append("  " + ENTRY_HOOKS[self.start])
         addrs = sorted(self.ins)
         prev = None
         for a in addrs:

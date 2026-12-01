@@ -68,6 +68,13 @@ typedef enum {
 
 typedef struct { float x, y, w, h; } LayoutRect;
 
+/* single_screen: the part of the top screen shown beside the bottom one (top screen pixels, y down): the
+ * game's description window (Gear, Items) */
+#define LAYOUT_INFO_X 36
+#define LAYOUT_INFO_Y 0
+#define LAYOUT_INFO_W 328
+#define LAYOUT_INFO_H 172
+
 #define LAYOUT_ZOOM_MIN 100
 #define LAYOUT_ZOOM_MAX 200
 
@@ -96,6 +103,8 @@ typedef struct {
     int zoom;                /* top screen view, percent: LAYOUT_ZOOM_MIN (the game's own) .. LAYOUT_ZOOM_MAX */
     int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
     int tex_upscale;         /* 0 = the game's textures as they are, 2 / 4 = enlarged at upload (render/texscale.c) */
+    float ss_slide;          /* single_screen, runtime: how far the bottom screen has slid up over the top one, 0..1 */
+    float ss_info;           /* single_screen, runtime: 0..1 room made beside the bottom screen for the info panel */
 } LayoutConfig;
 
 /* A computed layout for one window size. */
@@ -104,6 +113,7 @@ typedef struct {
     LayoutRect r[2];         /* pixel-aligned screen rectangles */
     int visible[2];
     int order[2];            /* draw order: order[0] first, order[1] last (on top) */
+    LayoutRect info;         /* single_screen: where a part of the top screen is shown beside the bottom one (w 0 = none) */
 } Layout;
 
 void layout_defaults(LayoutConfig *c);

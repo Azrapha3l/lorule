@@ -856,8 +856,30 @@ static void plat_separate_cycle(int back) {
 
 #define LAYOUT_HANDLE 10.0f      /* corner handle size, window points */
 
+/* single-screen mode: the bottom screen slides up from below the window over the top one and back down
+ * (layout.c, ss_slide), and makes room for the info panel (ss_info) */
+static float g_slide_lin, g_info_lin;
+static int g_ss_info_want;   /* (below) */
+static void ss_animate(void) {
+    static uint64_t last;
+    uint64_t now = plat_ticks_ns();
+    float dt = last ? (float)(now - last) / 1e9f : 0.0f;
+    last = now;
+    if (dt > 0.1f) dt = 0.1f;
+    int up = g_layout_cfg.single_screen && g_layout_cfg.show_bottom;
+    float st = dt / 0.25f, it = dt / 0.18f;
+    g_slide_lin = up ? (g_slide_lin + st > 1 ? 1 : g_slide_lin + st) : (g_slide_lin - st < 0 ? 0 : g_slide_lin - st);
+    int info = up && g_ss_info_want;
+    g_info_lin = info ? (g_info_lin + it > 1 ? 1 : g_info_lin + it) : (g_info_lin - it < 0 ? 0 : g_info_lin - it);
+    if (!g_layout_cfg.single_screen) g_slide_lin = g_info_lin = 0;
+    float a = g_slide_lin, b = g_info_lin;
+    g_layout_cfg.ss_slide = a * a * (3 - 2 * a);   /* ease in and out */
+    g_layout_cfg.ss_info = b * b * (3 - 2 * b);
+}
+
 static void plat_layout_update(void) {
     int ww, wh;
+    ss_animate();
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
     layout_compute(&g_layout_cfg, ww, wh, &g_layout);
 #ifdef ALBW_ANDROID
@@ -905,6 +927,28 @@ static int at_title(void) {
  * screen comes back by itself once Link is in the field. */
 static int g_ss_front;
 
+/* Start in the field (single-screen mode): the bottom screen comes up and the game pauses, as the
+ * pause screens of other Zelda games do. The game's frame is held in plat_end_frame (ss_pause_run)
+ * while the field would run; a tap on the bottom screen (mouse, or A on the selector) lets the game run
+ * for SS_RESUME frames to act on it: Gear and Items stop the field themselves, so the game keeps running
+ * while they are open, and is held again once it is back in the field. Music is muffled meanwhile. */
+static int g_ss_pause;
+static int g_ss_resume;                 /* frames the game runs before it is held again */
+#define SS_RESUME 40
+static int g_ss_info_want;              /* the top screen shows a description window (Gear / Items): shown beside */
+unsigned albw_player_updates;           /* player updates (tools/recomp/translate.py ENTRY_HOOKS) */
+static long g_game_frames;              /* frames the game ran (plat_end_frame calls, not the held ones) */
+static long g_field_game_frame = -1000; /* the last of them in which the player update ran */
+void aud_set_muffle(int on) __attribute__((weak));
+static long g_ss_close_t0 = -1;         /* the pause ended with Gear / Items open: B presses close it from this frame */
+static void ss_pause_set(int on) {
+    if (g_ss_pause == on) return;
+    g_ss_pause = on;
+    g_ss_resume = 0;
+    if (aud_set_muffle) aud_set_muffle(on);
+    g_ss_close_t0 = !on && g_game_frames - g_field_game_frame > 2 ? g_game_frames : -1;
+}
+
 /* Title in single-screen mode (BOOT_LOG: first press left a blank screen). The game's title shows "Press A" on the
  * BOTTOM screen, which single-screen mode does not show, and a press made before that prompt was up (the boot, the
  * logo) flipped to a black bottom screen. Now: while the prompt is up, the top screen carries the same text; a press
@@ -916,15 +960,29 @@ static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, floa
 static void plat_single_screen_flip(void);
 static __attribute__((noinline)) void title_composite(const Layout *l) {
     extern long g_plat_frames;
-    if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !at_title()) { g_title_prompt = 0; g_title_pending = 0; return; }
+    if (!g_layout_cfg.single_screen || !at_title() || (g_layout_cfg.show_bottom && !g_ss_front)) {
+        g_title_prompt = 0; g_title_pending = 0; return;
+    }
     const Target *bt = &screens[SCREEN_BOTTOM];
     int w = bt->w, h = bt->h;
     static unsigned frame;
+    static int prompt_seen;   /* checks in a row with the title's "Press A" back on the bottom screen */
     if (w > 0 && h > 0 && frame++ % 6 == 0) {
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-        uint8_t pa[4] = {0}, pb[4] = {0}, pc[4] = {0};
-        glReadPixels(160 * w / 320, h - 1 - 70 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pa);    /* file list: parchment */
-        glReadPixels(160 * w / 320, h - 1 - 130 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pb);
+        /* file list (or its "Start with this file?" page): parchment in the first and second entries, the mean
+           colour of a strip of each (a texture pack's parchment is darker and blotchier than the game's) */
+        int list = 1;
+        for (int k = 0; k < 2; k++) {
+            int sw = 120 * w / 320 > 0 ? 120 * w / 320 : 1, sh = 20 * h / 240 > 0 ? 20 * h / 240 : 1;
+            uint8_t *sp = (uint8_t *)malloc((size_t)sw * sh * 4);
+            if (!sp) { list = 0; break; }
+            glReadPixels(130 * w / 320, h - (k ? 145 : 80) * h / 240, sw, sh, GL_RGBA, GL_UNSIGNED_BYTE, sp);
+            double m[3] = {0};
+            for (int q = 0; q < sw * sh; q++) for (int c = 0; c < 3; c++) m[c] += sp[q * 4 + c];
+            free(sp);
+            for (int c = 0; c < 3; c++) m[c] /= (double)sw * sh;
+            list &= m[0] > 120 && m[1] > 70 && m[2] > 35 && m[0] - m[2] > 50 && m[0] > m[1] + 25;
+        }
         int rw = 60 * w / 320 > 0 ? 60 * w / 320 : 1, rh = 14 * h / 240 > 0 ? 14 * h / 240 : 1;
         uint8_t *reg = (uint8_t *)malloc((size_t)rw * rh * 4);
         int orange = 0;
@@ -933,10 +991,15 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
             for (int k = 0; k < rw * rh; k++) if (reg[k * 4] > 190 && reg[k * 4 + 1] > 50 && reg[k * 4 + 1] < 150 && reg[k * 4 + 2] < 70) orange++;
             free(reg);
         }
-        (void)pc;
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
-        int list = pa[0] > 150 && pa[1] > 120 && pa[2] < 130 && pb[0] > 150 && pb[1] > 120 && pb[2] < 130;
         g_title_prompt = orange >= 8 && !list;
+        if (g_layout_cfg.show_bottom) {
+            /* the file select was left (B) for the title: the title scene comes back */
+            prompt_seen = g_title_prompt ? prompt_seen + 1 : 0;
+            if (prompt_seen >= 2) { prompt_seen = 0; plat_single_screen_flip(); }
+            return;
+        }
+        prompt_seen = 0;
         if (g_title_pending && list) {   /* the file list is up: show it */
             g_title_pending = 0;
             plat_single_screen_flip();
@@ -948,19 +1011,20 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
             if (!g_title_prompt) { plat_single_screen_flip(); g_ss_front = 1; return; }   /* prompt not recognised: do not leave the player stuck */
         }
     }
-    if (g_title_prompt && (!g_title_pending || g_plat_frames - g_title_pending > 180) && l->visible[SCREEN_TOP])
+    if (!g_layout_cfg.show_bottom && g_title_prompt && (!g_title_pending || g_plat_frames - g_title_pending > 180) &&
+        l->visible[SCREEN_TOP])
         menu_title_hint(l->ww, l->wh, l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h);
 }
 
 /* Single-screen mode, top screen up, in the game: the equipped items are on the bottom screen, which
- * is not shown. Each slot (the round X and Y slots, the B sword) is drawn as a round icon cut out of
- * the bottom screen's target, with its small button-letter badge, in a row in the bottom-right
- * corner of the top screen, left of the game's A-button prompt ("Pick up", "Throw", ...); the
- * wood around the slots is left out (layout.cfg ss_items, Esc > Video > Items shown). Hidden while a
- * game text box (talk, sign, item get) covers that corner (sdk/lyt.c albw_ui_corner_frame).
- * Slot positions on the bottom screen (3DS pixels, y down) from the game's own screen. The X slot
- * opens later in the game (before that the spot is plain wood): it is drawn only while its dark
- * ring is there (counted every 20 frames). */
+ * is not shown. Each slot holding an item (the round X and Y slots, the B sword) is drawn as a round icon
+ * cut out of the bottom screen's target, with its small button-letter badge, in a row packed into the
+ * bottom-right corner of the top screen; the wood around the slots is left out (layout.cfg ss_items,
+ * Esc > Video > Items shown). Hidden while a game text box (talk, sign, item get) covers that corner
+ * (sdk/lyt.c albw_ui_corner_frame). Slot positions on the bottom screen (3DS pixels, y down) from the
+ * game's own screen. A slot is drawn only while it holds something: an empty slot (a plain dark disc)
+ * or no slot at all (the X slot before it opens: plain wood) is flat inside, an item icon is not
+ * (checked every 20 frames: the colour spread inside the slot). */
 static GLuint icon_prog;
 static const char *ICON_FS =
     "#version 330 core\n"
@@ -983,37 +1047,59 @@ static void icon_disc(const Layout *l, float cx, float cy, float r, float x, flo
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+/* does slot i hold an item? the largest per-channel standard deviation inside 60 % of its radius:
+   plain wood / an empty disc stay under ~8, an icon is far above */
+static int item_slot_full(const Target *bt, int i) {
+    const ItemSlot *s = &item_slots[i];
+    float r = s->r * 0.6f;
+    int x0 = (int)((s->cx - r) * bt->w / 320), x1 = (int)((s->cx + r) * bt->w / 320);
+    int y0 = bt->h - (int)((s->cy + r) * bt->h / 240), y1 = bt->h - (int)((s->cy - r) * bt->h / 240);
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0) return 0;
+    uint8_t *px = (uint8_t *)malloc((size_t)w * h * 4);
+    if (!px) return 0;
+    glReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    double sum[3] = {0}, sq[3] = {0};
+    int n = 0;
+    float rr = (w / 2.0f) * (w / 2.0f);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float dx = x - w / 2.0f, dy = (y - h / 2.0f) * w / h;
+            if (dx * dx + dy * dy > rr) continue;
+            const uint8_t *p = px + ((size_t)y * w + x) * 4;
+            for (int c = 0; c < 3; c++) { sum[c] += p[c]; sq[c] += (double)p[c] * p[c]; }
+            n++;
+        }
+    free(px);
+    if (!n) return 0;
+    double sd = 0;
+    for (int c = 0; c < 3; c++) {
+        double m = sum[c] / n, v = sq[c] / n - m * m;
+        if (v > sd) sd = v;
+    }
+    return sd > 14.0 * 14.0;
+}
+
 static void items_composite(GLuint fbo, const Layout *l) {
     if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front) return;
-    if (!l->visible[SCREEN_TOP] || at_title()) return;
+    if (!l->visible[SCREEN_TOP] || l->visible[SCREEN_BOTTOM] || at_title()) return;
     extern long albw_ui_corner_frame, g_plat_frames;   /* sdk/lyt.c: a text box covers the corner (this or the last frame) */
     if (g_plat_frames - albw_ui_corner_frame <= 1) return;
     const Target *bt = &screens[SCREEN_BOTTOM];
     if (bt->w <= 0 || bt->h <= 0) return;
     if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
     if (!icon_prog) return;
-    static int have_x;
+    static int full[3];
     static unsigned frame;
-    if (frame++ % 20 == 0) {   /* X slot there? its dark ring: ~1100 dark pixels of the 47 x 47 square, plain wood ~3 */
-        int x0 = 266 * bt->w / 320, y0 = bt->h - 96 * bt->h / 240, w = 47 * bt->w / 320, h = 47 * bt->h / 240;
-        uint8_t *px = (uint8_t *)malloc((size_t)w * h * 4);
-        if (px) {
-            glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-            glReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
-            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-            int dark = 0;
-            for (int i = 0; i < w * h; i++) dark += px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2] < 120;
-            have_x = dark * 10 > w * h;   /* over 10 % */
-            free(px);
-        }
+    if (frame++ % 20 == 0) {
+        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+        for (int i = 0; i < 3; i++) full[i] = item_slot_full(bt, i);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     }
+    if (!full[0] && !full[1] && !full[2]) return;
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f, k = 0.7f * u;   /* window pixels per 3DS pixel; the icons' scale */
-    float right = r->x + r->w - 72 * u, base = r->y + r->h - 5 * u;   /* left of the A prompt, 5 px above the bottom */
-    float cx[3], cy[3];
-    cx[2] = right - item_slots[2].r * k, cy[2] = base - item_slots[2].r * k;
-    cx[1] = cx[2] - (item_slots[2].r + 4 + item_slots[1].r) * k, cy[1] = base - item_slots[1].r * k;
-    cx[0] = cx[1] - (item_slots[1].r + 4 + item_slots[0].r) * k, cy[0] = base - item_slots[0].r * k;
+    float right = r->x + r->w - 6 * u, base = r->y + r->h - 6 * u;   /* the corner, 6 px in */
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1023,10 +1109,13 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glBindTexture(GL_TEXTURE_2D, bt->color);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    for (int i = have_x ? 0 : 1; i < 3; i++) {
+    for (int i = 2; i >= 0; i--) {   /* B in the corner, then Y, then X to its left */
+        if (!full[i]) continue;
         const ItemSlot *s = &item_slots[i];
-        icon_disc(l, s->cx, s->cy, s->r, cx[i], cy[i], s->r * k);
-        icon_disc(l, s->lx, s->ly, s->lr, cx[i] + (s->lx - s->cx) * k, cy[i] + (s->ly - s->cy) * k, s->lr * k);
+        float cx = right - s->r * k, cy = base - s->r * k;
+        icon_disc(l, s->cx, s->cy, s->r, cx, cy, s->r * k);
+        icon_disc(l, s->lx, s->ly, s->lr, cx + (s->lx - s->cx) * k, cy + (s->ly - s->cy) * k, s->lr * k);
+        right -= (2 * s->r + 6) * k;
     }
     glDisable(GL_BLEND);
     glUseProgram(blit_prog);
@@ -1035,7 +1124,9 @@ static void items_composite(GLuint fbo, const Layout *l) {
 static void plat_single_screen_set(int on) {
     g_layout_cfg.single_screen = on != 0;
     g_layout_cfg.show_bottom = 0;
+    g_layout_cfg.ss_slide = g_layout_cfg.ss_info = 0;
     g_ss_front = 0;
+    ss_pause_set(0);
     if (on) {
         /* always one window: join separate windows (not saved: turning the mode off restores
          * them) and size it for one screen */
@@ -1172,6 +1263,7 @@ static void plat_single_screen_flip(void) {
     if (!g_layout_cfg.single_screen) return;
     g_layout_cfg.show_bottom ^= 1;
     g_ss_front = 0;   /* a manual flip takes over from the file-select switch */
+    if (!g_layout_cfg.show_bottom) ss_pause_set(0);
     extern long g_plat_frames;
     if (getenv("ALBW_SEL_TRACE")) fprintf(stderr, "selector: f=%ld single-screen shows the %s screen\n", g_plat_frames, g_layout_cfg.show_bottom ? "bottom" : "top");
     plat_windows_visibility();
@@ -1820,12 +1912,32 @@ int plat_poll(void) {
          * does not use Select on the field. */
         static int start_prev;
         int st = (in.held & KEY_START) != 0;
-        if (st && !start_prev) plat_single_screen_flip();
+        if (st && !start_prev) {
+            plat_single_screen_flip();
+            if (g_layout_cfg.show_bottom && in_field) ss_pause_set(1);   /* Start in the field: the pause screen */
+        }
         start_prev = st;
         in.held &= ~KEY_START;
         if (in.held & KEY_SELECT) in.held = (in.held & ~KEY_SELECT) | KEY_START;
     }
     sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
+    if (g_ss_close_t0 >= 0) {
+        /* the pause ended while the game's Gear / Items page was open (its field stopped): B (the page's
+           Close) until the field runs again, 6 frames of every 40, at most 3 times */
+        long t = g_game_frames - g_ss_close_t0;
+        if (g_game_frames - g_field_game_frame <= 2 || t >= 120) g_ss_close_t0 = -1;
+        else if (t % 40 < 6) in.held |= KEY_B;
+    }
+    if (g_ss_pause) {
+        /* paused: a new tap on the bottom screen lets the game run to act on it (ss_pause_run); while the
+           field would run only the tap reaches the game (no walking, sword or items behind the pause
+           screen), in Gear / Items everything but the circle pad */
+        if ((in.held & KEY_TOUCH) && !(prev & KEY_TOUCH)) g_ss_resume = SS_RESUME;
+        if (g_game_frames - g_field_game_frame <= 2) in.held &= KEY_TOUCH;
+        in.held &= ~(KEY_CPAD_RIGHT | KEY_CPAD_LEFT | KEY_CPAD_UP | KEY_CPAD_DOWN);
+        in.cpad_x = in.cpad_y = 0;
+        in.cstick_x = in.cstick_y = 0;
+    }
     in.down = in.held & ~prev;
     in.up = prev & ~in.held;
     return 1;
@@ -1891,6 +2003,79 @@ static void shot_maybe(void) {
     }
 }
 
+/* Single-screen mode, bottom screen up: the game shows the description of the Gear / Items entry picked on
+ * the bottom screen in a window on the TOP screen, which is not shown. While that window is there
+ * (its dark red title bar and pink body, sampled every 6 frames) the bottom screen moves aside and the
+ * window's part of the top screen (LAYOUT_INFO_*) is drawn beside it (layout.c: Layout.info). */
+static GLuint info_prog;
+static const char *INFO_FS =
+    "#version 330 core\n"
+    "in vec2 uv; out vec4 o; uniform sampler2D tex;\n"
+    "void main(){ o = vec4(texture(tex, uv).rgb, 1.0); }\n";
+static void info_check(void) {
+    static unsigned frame;
+    if (!g_layout_cfg.single_screen || !g_layout_cfg.show_bottom || g_ss_front || at_title()) { g_ss_info_want = 0; return; }
+    if (frame++ % 6) return;
+    const Target *tt = &screens[SCREEN_TOP];
+    if (tt->w <= 0 || tt->h <= 0) return;
+    int ox = (TOP_W - 400) / 2;
+    static const int pts[4][2] = {{120, 37}, {60, 110}, {200, 110}, {340, 110}};
+    uint8_t p[4][4];
+    glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, tt->fbo);
+    for (int i = 0; i < 4; i++)
+        glReadPixels((ox + pts[i][0]) * tt->w / TOP_W, tt->h - 1 - pts[i][1] * tt->h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p[i]);
+    glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
+    int bar = p[0][0] > 35 && p[0][0] < 120 && p[0][1] < 30 && p[0][2] < 30;
+    int body = 1;
+    for (int i = 1; i < 4; i++) body &= p[i][0] > 160 && p[i][1] > 55 && p[i][1] < 130 && p[i][2] > 45 && p[i][2] < 125;
+    g_ss_info_want = bar && body;
+}
+static void info_composite(GLuint fbo, const Layout *l) {
+    if (l->info.w <= 0 || l->info.h <= 0 || !l->visible[SCREEN_BOTTOM]) return;
+    if (!info_prog) info_prog = gl_program(SEL_VS, INFO_FS);
+    if (!info_prog) return;
+    const Target *tt = &screens[SCREEN_TOP];
+    float ox = (TOP_W - 400) / 2.0f;
+    float uvr[4] = {(ox + LAYOUT_INFO_X) / TOP_W, 1.0f - (LAYOUT_INFO_Y + LAYOUT_INFO_H) / 240.0f,
+                    (float)LAYOUT_INFO_W / TOP_W, LAYOUT_INFO_H / 240.0f};
+    const LayoutRect *r = &l->info;
+    float rect[4] = {r->x / l->ww * 2 - 1, 1 - (r->y + r->h) / l->wh * 2, r->w / l->ww * 2, r->h / l->wh * 2};
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glUseProgram(info_prog);
+    glBindVertexArray(blit_vao);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tt->color);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glUniform4fv(glGetUniformLocation(info_prog, "rect"), 1, rect);
+    glUniform4fv(glGetUniformLocation(info_prog, "uvr"), 1, uvr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glUseProgram(blit_prog);
+}
+
+/* Single-screen pause: the game's frame is held here (from plat_end_frame) while the bottom screen is up
+ * from Start and the field would run. The window keeps being drawn (the selector moves, the screens
+ * slide), input is read as usual; a tap on the bottom screen (g_ss_resume), Start (the pause ends) or
+ * Esc's menu end or interrupt the hold. Like menu_run: the game's other threads run meanwhile (music). */
+static void plat_composite(const Layout *l);
+static void menu_run(void);
+static void ss_pause_run(void) {
+    int held = 0;
+    while (g_ss_pause && !g_ss_resume && g_layout_cfg.single_screen && g_layout_cfg.show_bottom && !g_separate &&
+           g_game_frames - g_field_game_frame <= 2) {
+        held = 1;
+        if (!plat_poll()) { plat_shutdown(); _exit(0); }
+        if (g_menu_open) menu_run();
+        shot_maybe();   /* the platform's frame count goes on (debug scripts, screenshots) */
+        plat_layout_update();
+        SDL_GL_MakeCurrent(win, ctx);
+        plat_composite(&g_layout);
+        SDL_GL_SwapWindow(win);
+        SDL_DelayNS(16000000ull);
+    }
+    if (held) next_frame_ns = plat_ticks_ns();   /* no catch-up burst after the pause */
+}
+
 /* draw the screens of layout l into the current window's default framebuffer */
 static void plat_composite_to(GLuint fbo, const Layout *l) {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -1916,6 +2101,8 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
         glUniform4fv(loc, 1, rect);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
+    if (fbo == 0) info_check();
+    info_composite(fbo, l);   /* single-screen: the top screen's description window beside the bottom one */
     sel_composite(l);   /* single-screen selector over the bottom screen (selector.c) */
     title_composite(l); /* single-screen title: "Press A" on the top screen, file list switch */
     items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */
@@ -2071,6 +2258,13 @@ void plat_end_frame(void) {
         if (at > 0 && ++nf == at && render_ready()) plat_apply_render_scale(to);
     }
     if (g_menu_open) menu_run();   /* Esc menu: the game is paused here until it closes */
+    {   /* single-screen pause (Start in the field): count the game's frames, hold the game while it would run the field */
+        static unsigned seen;
+        g_game_frames++;
+        if (albw_player_updates != seen) { seen = albw_player_updates; g_field_game_frame = g_game_frames; }
+        if (g_ss_resume > 0) g_ss_resume--;
+        ss_pause_run();
+    }
 
     /* 60 Hz pacing (on top of vsync, which may run at a different refresh rate); Debug > Speed
      * scales the period, unlimited skips the wait */

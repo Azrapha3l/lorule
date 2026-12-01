@@ -321,6 +321,11 @@ void aud_set_master_volume(float vol) {
 }
 float aud_get_master_volume(void) { return g_master; }
 
+/* the single-screen pause (platform.c): the mix muffled */
+static volatile int g_muffle_on;
+static float g_muffle, g_lp[2][2];
+void aud_set_muffle(int on) { g_muffle_on = on != 0; }
+
 void aud_set_aux_return(int bus, float vol) {
     if (bus < 0 || bus >= AUD_AUX_BUSES) return;
     aud_lock();
@@ -535,6 +540,20 @@ void aud_mix_frame(float *out) {
     float g = g_master / 32768.0f;
     for (int i = 0; i < AUD_FRAME; i++) {
         float l = ml[i] * g, r = mr[i] * g;
+        /* muffled (the single-screen pause, platform.c): two one-pole low-passes (~700 Hz) and a lower
+           level, faded in and out over ~0.15 s */
+        g_muffle += ((float)g_muffle_on - g_muffle) * 0.0002f;
+        if (g_muffle > 0.001f) {
+            for (int k = 0; k < 2; k++) {
+                g_lp[k][0] += (l - g_lp[k][0]) * 0.13f; l = g_lp[k][0] + (l - g_lp[k][0]) * (1.0f - g_muffle);
+                g_lp[k][1] += (r - g_lp[k][1]) * 0.13f; r = g_lp[k][1] + (r - g_lp[k][1]) * (1.0f - g_muffle);
+            }
+            l *= 1.0f - 0.35f * g_muffle;
+            r *= 1.0f - 0.35f * g_muffle;
+        } else {
+            g_lp[0][0] = g_lp[1][0] = l;
+            g_lp[0][1] = g_lp[1][1] = r;
+        }
         out[2 * i] = l > 1.0f ? 1.0f : (l < -1.0f ? -1.0f : l);
         out[2 * i + 1] = r > 1.0f ? 1.0f : (r < -1.0f ? -1.0f : r);
     }
