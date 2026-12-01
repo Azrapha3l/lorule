@@ -513,7 +513,7 @@ class Fn:
             out.append("r%d = val;" % rd)
         out.append("}")
         if l and rd == 15:
-            if rn == 13 and not p and u and (w & 0xFFF) == 4:   # pop {pc}
+            if rn == 13 and not p and u:   # pop {pc}, or ldr pc, [sp], #n (also drops pushed varargs r0-r3)
                 out.append("goto ret_pop;")
             else:
                 out.append("goto ret_indirect;")
