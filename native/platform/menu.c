@@ -72,7 +72,7 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TEXSCALE, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
@@ -80,7 +80,7 @@ static int menu_controls_items[2 + IN_ACTION_COUNT] = {MI_BIND_DEV, MI_BIND_RESE
 static const char *const menu_controls_notes[] = {"Enter: press the new key / button   - or Delete: clear",
                                                   "Several keys: edit input.cfg (\"A, B\" or \"Ctrl&X\")", NULL};
 static const int menu_file_items[] = {MI_RESUME, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_CONTROLS, MI_RESET, MI_QUIT};
-static const int menu_video_items[] = {MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT, MI_STYLE};
+static const int menu_video_items[] = {MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_TEXSCALE, MI_FULLSCREEN, MI_EDIT, MI_STYLE};
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
@@ -231,6 +231,7 @@ static void menu_label(int i, char *buf, size_t n) {
     case MI_PRESET: snprintf(buf, n, "Layout         < %s >", layout_preset_name(g_layout_cfg.preset)); break;
     case MI_SWAP: snprintf(buf, n, "Swap screens   < %s >", g_layout_cfg.swap ? "On" : "Off"); break;
     case MI_FILTER: snprintf(buf, n, "Filter         < %s >", g_layout_cfg.linear_filter ? "Linear" : "Nearest"); break;
+    case MI_TEXSCALE: snprintf(buf, n, "Textures       < %s >", g_layout_cfg.tex_upscale >= 4 ? "Sharp 4x" : g_layout_cfg.tex_upscale >= 2 ? "Sharp 2x" : "Original"); break;
     case MI_INTEGER: snprintf(buf, n, "Integer scale  < %s >", g_layout_cfg.integer_scale ? "On" : "Off"); break;
     case MI_RES: snprintf(buf, n, "Resolution     < %dx (%dx%d) >", render_get_scale(), 400 * render_get_scale(), 240 * render_get_scale()); break;
     case MI_FULLSCREEN: snprintf(buf, n, "Fullscreen     < %s >", menu_fullscreen() ? "On" : "Off"); break;
@@ -589,6 +590,13 @@ static void menu_activate(int i, int dir) {
     case MI_WIDE: plat_widescreen_set(!g_layout_cfg.widescreen); break;
     case MI_SWAP: g_layout_cfg.swap ^= 1; plat_layout_changed(); break;
     case MI_FILTER: g_layout_cfg.linear_filter ^= 1; plat_layout_changed(); break;
+    case MI_TEXSCALE: {   /* Original -> Sharp 2x -> Sharp 4x (render/texscale.c); textures re-upload */
+        static const int order[3] = {0, 2, 4};
+        int i = g_layout_cfg.tex_upscale >= 4 ? 2 : g_layout_cfg.tex_upscale >= 2 ? 1 : 0;
+        g_layout_cfg.tex_upscale = order[(i + (dir < 0 ? 2 : 1)) % 3];
+        plat_layout_changed();
+        break;
+    }
     case MI_INTEGER: g_layout_cfg.integer_scale ^= 1; plat_layout_changed(); break;
     case MI_RES: {
         int r = render_get_scale() + (dir < 0 ? -1 : 1);

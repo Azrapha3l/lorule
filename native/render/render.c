@@ -36,6 +36,7 @@
 #include "prim.h"
 #include "texdecode.h"
 #include "texpack.h"
+#include "texscale.h"
 
 /* ================================================================== GL functions beyond gl.h */
 
@@ -245,6 +246,8 @@ typedef struct {
     int p_maxl, p_minl;                   /* last per-draw LOD range set (-1 none) */
     int up_levels;                        /* levels tex_upload actually stored (<= levels: stops under 8x8) */
     uint8_t pre;                          /* uploaded ahead (tex_prewarm): re-hash all of level 0 at the first real use */
+    uint8_t wrap_s, wrap_t, mag;          /* how the game first sampled it (texture upscaling, texscale.c) */
+    int uploads;                          /* times uploaded: textures the game keeps rewriting are not upscaled */
 } TexEnt;
 
 typedef struct {
@@ -1303,6 +1306,47 @@ static size_t level_bytes(int fmt, int w, int h, int levels) {
     return n;
 }
 
+/* layout.cfg tex_upscale (render_set_tex_upscale): 0 = the game's textures as they are, 2 / 4 = level 0
+ * enlarged that many times with texscale.c */
+static int g_tex_upscale;
+
+void render_set_tex_upscale(int s) {
+    s = s >= 4 ? 4 : s >= 2 ? 2 : 0;
+    if (s == g_tex_upscale) return;
+    g_tex_upscale = s;
+    for (size_t i = 0; i < R.ntex; i++) { R.tex[i].dirty = true; R.tex[i].uploads = 0; }
+}
+
+/* Upscaled upload of level 0 (+ generated mips) when tex_upscale is on; 1 = done. Not for: cube maps,
+ * textures sampled with nearest magnification (lookup tables, pixel-exact UI), thin textures (ramps:
+ * under 16 texels a side), textures the game rewrites often (more than 4 uploads), or what would exceed
+ * the GPU's size limit. */
+static int tex_upload_upscaled(TexEnt *t, uint8_t *buf) {
+    int s = g_tex_upscale;
+    if (s < 2 || t->cube || !t->addr || t->mag == 0 || t->w < 16 || t->h < 16 || t->uploads > 4) return 0;
+    static GLint maxtex;
+    if (!maxtex) glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &maxtex);
+    while (s > 1 && (t->w * s > maxtex || t->h * s > maxtex || t->w * s > 2048 || t->h * s > 2048)) s /= 2;
+    if (s < 2) return 0;
+    if (tex_decode(t->fmt, (const uint8_t *)t->addr, t->w, t->h, buf)) return 0;
+    uint8_t *up = texscale_up(buf, t->w, t->h, s, t->wrap_s, t->wrap_t, 0.6f);
+    if (!up) return 0;
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->w * s, t->h * s, 0, GL_RGBA, GL_UNSIGNED_BYTE, up);
+    free(up);
+    int n = 0;
+    while (n < t->levels && (t->w >> n) >= 8 && (t->h >> n) >= 8) n++;
+    if (n < 1) n = 1;
+    n += s == 4 ? 2 : 1;   /* the same smallest level as the game's chain */
+    static void (*genmip)(GLenum);
+    if (!genmip) genmip = (void (*)(GLenum))SDL_GL_GetProcAddress("glGenerateMipmap");
+    if (genmip) genmip(GL_TEXTURE_2D);
+    else n = 1;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, n - 1);
+    t->up_levels = n;
+    return 1;
+}
+
 static void tex_upload(TexEnt *t) {
     static uint8_t *buf;
     static size_t cap;
@@ -1312,6 +1356,7 @@ static void tex_upload(TexEnt *t) {
     glBindTexture(target, t->tex);
     int nfaces = t->cube ? 6 : 1;
     int levels = 0;
+    t->uploads++;
     if (!t->cube && t->addr && texpack_active()) {
         /* a replacement texture (texture pack, issues 1 and 4): found by the hash of the game's own bytes; its
            mip levels are generated, as the packs ship level 0 only */
@@ -1341,6 +1386,11 @@ static void tex_upload(TexEnt *t) {
             R.st.tex_uploads++;
             return;
         }
+    }
+    if (tex_upload_upscaled(t, buf)) {   /* no pack texture: the game's own, enlarged (texscale.c) */
+        t->dirty = false;
+        R.st.tex_uploads++;
+        return;
     }
     for (int f = 0; f < nfaces; f++) {
         const uint8_t *src = (const uint8_t *)(t->cube ? t->faces[f] : t->addr);
@@ -1439,6 +1489,7 @@ static TexEnt *tex_lookup(const RTexUnit *u) {
     TexEnt *t = &R.tex[R.ntex++];
     memset(t, 0, sizeof *t);
     t->addr = u->addr; t->w = u->w; t->h = u->h; t->fmt = u->fmt; t->cube = cube; t->levels = levels;
+    t->wrap_s = u->wrap_s; t->wrap_t = u->wrap_t; t->mag = u->mag;
     memcpy(t->faces, u->cube, sizeof t->faces);
     t->p_wrap_s = t->p_wrap_t = t->p_min = t->p_mag = -1;
     t->p_maxl = t->p_minl = -1;

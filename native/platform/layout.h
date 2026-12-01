@@ -22,6 +22,8 @@
  *   swap 0                    1 = exchange the two screens' places in the presets
  *   integer_scale 0           1 = presets scale by whole multiples of the native size
  *   linear_filter 1           1 = bilinear, 0 = nearest-neighbour when scaling the screens
+ *   tex_upscale 2             sharper textures: 0 = as the game has them, 2 / 4 = enlarged that many times
+ *                             with sharpened bicubic when loaded (render/texscale.c); Esc > Video > Textures
  *   large_ratio 2.50000       large_top / pip: big screen size relative to the small one
  *   keep_aspect 1             custom: keep 5:3 / 4:3 when resizing (and letterbox inside the box)
  *   render_scale 1            internal resolution: 1..8 x the 3DS screens (ALBW_RENDER_SCALE overrides)
@@ -93,6 +95,7 @@ typedef struct {
     int show_bottom;         /* single_screen: the bottom screen is up (runtime only, not saved) */
     int zoom;                /* top screen view, percent: LAYOUT_ZOOM_MIN (the game's own) .. LAYOUT_ZOOM_MAX */
     int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
+    int tex_upscale;         /* 0 = the game's textures as they are, 2 / 4 = enlarged at upload (render/texscale.c) */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

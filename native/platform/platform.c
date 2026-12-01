@@ -10,6 +10,7 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 __attribute__((weak)) int render_ready(void) { return 0; }
 __attribute__((weak)) int render_get_scale(void) { return 1; }
 __attribute__((weak)) void render_set_scale(int scale) { (void)scale; }
+__attribute__((weak)) void render_set_tex_upscale(int s) { (void)s; }
 __attribute__((weak)) void render_set_widescreen(int rows) { (void)rows; }
 __attribute__((weak)) void prof_frame(void) {}
 #include <SDL3/SDL.h>
@@ -493,6 +494,7 @@ sdl_ok:
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     snprintf(g_layout_base_title, sizeof g_layout_base_title, "%s", title);
     int have_layout_cfg = layout_load(&g_layout_cfg, NULL) == 0;  /* defaults if there is no layout.cfg yet */
+    render_set_tex_upscale(g_layout_cfg.tex_upscale);   /* before any texture is uploaded */
     /* Steam Deck Game Mode / any gamescope session: one window is shown at a time, full screen, and
      * there may be no keyboard. Joined window, full screen (this run only); on the first start the
      * large-top layout (the bottom screen stays reachable through the touchscreen). */
@@ -881,6 +883,7 @@ static void plat_layout_title(void) {
 }
 
 static void plat_layout_changed(void) {
+    render_set_tex_upscale(g_layout_cfg.tex_upscale);   /* Esc > Video > Textures (no-op when unchanged) */
     plat_layout_update();
     plat_layout_title();
     if (layout_save(&g_layout_cfg, NULL)) fprintf(stderr, "layout: cannot save %s\n", layout_default_path());

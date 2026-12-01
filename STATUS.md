@@ -101,6 +101,12 @@ the 1230 static constructors, enters game main and `nngxInitialize`.
     step is gone (Prepare: 4 steps).
   - Open: Linux recompiled build; deleting decomp/ and the decomp-era native code; 26 functions fail
     to translate (20 before), 25 callees without a body.
+  2026-12-01, sharper textures (Esc > Video > Textures, layout.cfg tex_upscale 0 / 2 / 4, default 2):
+  native/render/texscale.c enlarges each texture's level 0 at upload (clamped, sharpened Catmull-Rom on
+  straight alpha; wrap-aware so tiling textures stay seamless; mips generated), unless a texture pack
+  replaces it. Skipped: cube maps, nearest-magnified textures (lookup tables), sides under 16 texels,
+  textures re-uploaded more than 4 times. Cost at load: ~7 ms (2x) / ~25 ms (4x) per 256x256 texture.
+  Premultiplied resampling was tried first and turned colour under alpha 0 black (masks): dropped.
   More fixes that got it there:
   - Pool words / adr naming: recompiled entries are named `func_<USA addr>`; 4 relocated decomp starts
     (gamecode.usa_start_fixes) had decomp names pointing at the wrong function (an empty ctor instead of
