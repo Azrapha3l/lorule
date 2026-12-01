@@ -14,16 +14,47 @@ external references (converted callers, vtables) go through the adapter, the obj
 callers keep using the local symbol.  Native strong definitions still win over the adapter."""
 import re, subprocess, sys, os, collections
 
-game_o, objs_txt, out_list, out_s, native_defs = sys.argv[1:6]
+# Windows PE (tools/link_pe.py):  tools/boolret.py --coff <report.json> <out adapters .s> <native_defs>
+#   the normalized COFF objects export func_X as a weak external whose default is the decompiled
+#   body (report "defaults"): a strong adapter func_X calls that body directly, no object copies.
+COFF = len(sys.argv) > 1 and sys.argv[1] == '--coff'
+if COFF:
+    import json, concurrent.futures as cf
+    report, out_s, native_defs = sys.argv[2:5]
+    rep = json.load(open(report))
+    obj_list = rep['objects']
+    defaults = rep.get('defaults', {})
+    import tempfile
+    def _dis(batch):   # (a response file: Windows command lines stop at 32 KiB)
+        with tempfile.NamedTemporaryFile('w', suffix='.rsp', delete=False) as fh:
+            fh.write('\n'.join('"%s"' % o.replace('\\', '/') for o in batch))
+        try:
+            return subprocess.run(['llvm-objdump', '-d', '--no-show-raw-insn', '@' + fh.name],
+                                  capture_output=True, text=True, check=True).stdout
+        finally:
+            os.unlink(fh.name)
+    with cf.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
+        dis = '\n'.join(ex.map(_dis, [obj_list[i:i + 400] for i in range(0, len(obj_list), 400)]))
+else:
+    game_o, objs_txt, out_list, out_s, native_defs = sys.argv[1:6]
+    obj_list = open(objs_txt).read().split()
+    dis = subprocess.run(['llvm-objdump', '-d', '--no-show-raw-insn', game_o],
+                         capture_output=True, text=True, check=True).stdout
 # x86-64 (tools/link64.sh: ALBW_ARCH=x86_64): same %al-only convention; the adapter differs
 X64 = os.environ.get('ALBW_ARCH') == 'x86_64'
 SP = '%rsp' if X64 else '%esp'
-dis = subprocess.run(['llvm-objdump', '-d', '--no-show-raw-insn', game_o],
-                     capture_output=True, text=True, check=True).stdout
+
+def coff_label(label):
+    """COFF symbol -> the C name boolret works with (_func_X.albw_def.<tag> -> func_X)"""
+    label = re.sub(r'\.albw_(?:def|local)\.[0-9a-f]+$', '', label)
+    return label[1:] if label.startswith('_') else label
+
 funcs = collections.OrderedDict(); cur = None
 for line in dis.splitlines():
     m = re.match(r'^[0-9a-f]+ <(.+)>:$', line)
-    if m: cur = m.group(1); funcs.setdefault(cur, []); continue
+    if m:
+        cur = coff_label(m.group(1)) if COFF else m.group(1)
+        funcs.setdefault(cur, []); continue
     m = re.match(r'^\s+([0-9a-f]+):\s+(\S+)\s*(.*)$', line)
     if m and cur: funcs[cur].append((m.group(2), m.group(3).strip(), int(m.group(1), 16)))
 
@@ -160,11 +191,14 @@ SMALL = [
     (r'(?:s16|int16_t|short|signed\s+short)', 'movswl %ax, %eax'),
 ]
 def src_of(o):
-    rel = o.split('/build/decomp/obj/', 1)[-1]
-    if rel.endswith('.final.o'): rel = rel[:-len('.final.o')]
-    return ('build/decomp/' + rel) if rel.startswith('ghidra_fallback/') or os.path.exists('build/decomp/' + rel) else ('../albw-decomp-ai/' + rel)
+    o = o.replace('\\', '/')
+    base = 'build/decomp-windows/' if '/build/decomp-windows/obj/' in o else 'build/decomp/'
+    rel = o.split('/%sobj/' % base, 1)[-1]
+    for suf in ('.final.o', '.final.obj'):
+        if rel.endswith(suf): rel = rel[:-len(suf)]
+    return (base + rel) if rel.startswith('ghidra_fallback/') or os.path.exists(base + rel) else ('../albw-decomp-ai/' + rel)
 n_small = 0
-for o in open(objs_txt).read().split():
+for o in obj_list:
     mo = re.search(r'func_([0-9A-F]{8})', os.path.basename(o))
     if not mo: continue
     addr = mo.group(1); f = 'func_' + addr
@@ -190,6 +224,20 @@ for o in open(objs_txt).read().split():
             break
 native = set(open(native_defs).read().split())
 cands -= native
+if COFF:
+    out = ['.text']
+    n = 0
+    for f in sorted(cands):
+        d = defaults.get(f)
+        if not d: continue   # not exported by a decompiled object
+        n += 1
+        out += ['.globl _%s' % f, '.p2align 4', '_%s:' % f,
+                '  push %esi', '  push %edi', '  sub $84, %esp', '  lea 96(%esp), %esi',
+                '  mov %esp, %edi', '  mov $16, %ecx', '  cld', '  rep movsl',
+                '  call _%s' % d, '  ' + EXT.get(f, 'movzbl %al, %eax'), '  add $84, %esp', '  pop %edi', '  pop %esi', '  ret']
+    open(out_s, 'w').write('\n'.join(out) + '\n')
+    print('boolret: %d bool / small-integer returning functions get extending adapters (%d from declared small return types)' % (n, n_small))
+    sys.exit(0)
 # defining object of each weak func_X
 nm = subprocess.run(['llvm-nm', '-A', '--defined-only', '@' + objs_txt], capture_output=True, text=True).stdout
 owner = {}

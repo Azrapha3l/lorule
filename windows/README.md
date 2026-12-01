@@ -1,6 +1,12 @@
-# Windows build
+# Current experimental Windows build (legacy loader)
 
-`windows/build_windows.sh` (run on Linux) makes `build/windows-release/` and `build/ALBW-windows.zip`:
+> This is the existing loader-based package, not the project's target Windows build. The planned
+> Windows port must be buildable on Windows without WSL and ship the game code in a Windows PE
+> executable, not a Linux ELF payload.
+
+`windows/build_windows.sh` (run on Linux after `build.sh`) makes `build/windows-release/` and
+`build/ALBW-windows.zip`. It uses the same region as the last build; the user must provide a ROM
+from that region:
 a folder that runs on 64-bit and 32-bit Windows 10 / 11 by double-clicking `ALBW.exe`.
 
 ## How it works

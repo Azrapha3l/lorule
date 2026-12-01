@@ -26,13 +26,19 @@ import re, subprocess, sys, collections, struct
 POP = ('fstp', 'fistp', 'fisttp', 'ffreep', 'fxch', 'fucomip', 'fcomip')
 
 
-def declared_non_float_functions(report='build/decomp/report.json'):
+def is_pe(binary):
+    with open(binary, 'rb') as f:
+        return f.read(2) == b'MZ'
+
+
+def declared_non_float_functions(report=None):
     """func_XXXXXXXX defined in a linked decomp source (or a native C file) with a non-float return."""
     import json, os, glob
+    report = report or os.environ.get('ALBW_X87_REPORT') or 'build/decomp/report.json'
     out, srcs = set(), []
     try:
         for o in json.load(open(report))['objects']:
-            m = re.search(r'/obj/(.+?\.(?:cpp|c))\.final\.o$', o)
+            m = re.search(r'/obj/(.+?\.(?:cpp|c))\.final\.o(?:bj)?$', o.replace('\\', '/'))
             if m: srcs.append(os.path.join(os.path.dirname(report), m.group(1)))
     except OSError:
         pass
@@ -49,7 +55,8 @@ def declared_non_float_functions(report='build/decomp/report.json'):
 
 
 def analyse(binary):
-    dis = subprocess.run(['objdump', '-d', '--no-show-raw-insn', binary],
+    pe = is_pe(binary)
+    dis = subprocess.run(['llvm-objdump' if pe else 'objdump', '-d', '--no-show-raw-insn', binary],
                          capture_output=True, text=True, check=True).stdout
     funcs = collections.OrderedDict(); cur = None
     for line in dis.splitlines():
@@ -69,10 +76,13 @@ def analyse(binary):
     # functions of stripped objects) would otherwise be read as part of it (func_00115B3C, a
     # 46-byte void function, looked float-returning because of the code that follows it)
     sizes = {}
-    for l in subprocess.run(['nm', '-S', '--defined-only', binary], capture_output=True, text=True).stdout.splitlines():
+    glob_names = set()
+    for l in subprocess.run(['llvm-nm' if pe else 'nm', '-S', '--defined-only', binary], capture_output=True, text=True).stdout.splitlines():
         p = l.split()
         if len(p) == 4 and p[2] in 'tTwW':
             sizes.setdefault(p[3], (int(p[0], 16), int(p[1], 16)))
+        if len(p) >= 3 and p[-2] in 'TW':
+            glob_names.add(p[-1])
     for name, ins in funcs.items():
         b = sizes.get(name.split('@dup')[0])
         if b and ins and ins[0][0] == b[0] and b[1]:
@@ -86,7 +96,7 @@ def analyse(binary):
             for _, op2, arg2 in reversed(ins[max(0, i - 24):i]):
                 if op2.startswith(('fstp', 'fistp', 'fisttp', 'ffreep')): break
                 if op2.startswith('call'):
-                    m = re.match(r'^[0-9a-f]+ <([^>+]+)>$', arg2)
+                    m = re.match(r'^(?:0x)?[0-9a-f]+ <([^>+]+)>$', arg2)
                     if m and m.group(1) in known: return True
                     break
                 # fldcw / fldenv load control state, not a value (native/runtime/x87guard.c)
@@ -97,6 +107,9 @@ def analyse(binary):
     # function (matched sources that declare that callee void: 0048B5D4 / 004D7F70 -> 00115154,
     # the result was left on the x87 stack, boot stop 95b)
     declared_nonfloat = declared_non_float_functions()
+    if pe:   # PE symbols carry the C underscore (and the decomp bodies a .albw_def.<tag> suffix)
+        declared_nonfloat = {n for n in funcs
+                             if re.sub(r'\.albw_(?:def|local)\.[0-9a-f]+$', '', n)[1:] in declared_nonfloat}
     rets_float = set()
     while True:
         new = {f for f, ins in funcs.items() if f not in declared_nonfloat and returns_float(ins, rets_float)}
@@ -106,7 +119,7 @@ def analyse(binary):
     for f, ins in funcs.items():
         for i, (addr, op, arg) in enumerate(ins):
             if not op.startswith('call'): continue
-            m = re.match(r'^[0-9a-f]+ <([^>+]+)>$', arg)
+            m = re.match(r'^(?:0x)?[0-9a-f]+ <([^>+]+)>$', arg)
             if not m or m.group(1) not in funcs: continue
             callee = m.group(1)
             pops = False; passes = False
@@ -115,30 +128,50 @@ def analyse(binary):
                 if op2.startswith(('call', 'jmp')): break
                 if op2.startswith(POP): pops = True; break
             # (a float function returning its callee's st(0) passes it on: not a leak)
-            if callee in rets_float and not pops and not passes: leak.append((f, callee, addr))
+            # (PE: only callees an adapter can name, i.e. global symbols)
+            if callee in rets_float and not pops and not passes and (not pe or callee in glob_names):
+                leak.append((f, callee, addr))
             if callee not in rets_float and pops and '@' not in callee: under.append((f, callee, addr))
     return funcs, rets_float, leak, under
 
 
-def thunk_asm(names):
+def thunk_asm(names, pe=False):
     out = ['.text']
     for f in sorted(names):
         t = f + '__x87pop'
-        out += ['.globl %s' % t, '.type %s,@function' % t, '.p2align 4', '%s:' % t,
+        out += ['.globl %s' % t] + ([] if pe else ['.type %s,@function' % t]) + ['.p2align 4', '%s:' % t,
                 '  push %esi', '  push %edi', '  sub $84, %esp', '  lea 96(%esp), %esi',  # entry esp = 12 mod 16: 2 pushes + 84 -> call at 0 mod 16
                 '  mov %esp, %edi', '  mov $16, %ecx', '  cld', '  rep movsl',
                 '  call %s' % f, '  fstp %st(0)', '  add $84, %esp', '  pop %edi', '  pop %esi', '  ret']
-    out.append('.section .note.GNU-stack,"",@progbits')
+    if not pe:
+        out.append('.section .note.GNU-stack,"",@progbits')
     return '\n'.join(out)
 
 
+def pe_loads(binary):
+    """(virtual address, file offset, raw size) of each section of a PE image"""
+    d = open(binary, 'rb').read(4096)
+    e = struct.unpack_from('<I', d, 0x3C)[0]
+    nsec, opt = struct.unpack_from('<H', d, e + 6)[0], struct.unpack_from('<H', d, e + 20)[0]
+    base = struct.unpack_from('<I', d, e + 24 + 28)[0]
+    out = []
+    for k in range(nsec):
+        o = e + 24 + opt + 40 * k
+        vsize, va, rsize, roff = struct.unpack_from('<IIII', d, o + 8)
+        out.append((base + va, roff, min(vsize, rsize) if vsize else rsize))
+    return out
+
+
 def patch(binary, funcs, leak):
-    phdrs = subprocess.run(['llvm-readelf', '-lW', binary], capture_output=True, text=True).stdout
-    loads = []
-    for l in phdrs.splitlines():
-        p = l.split()
-        if p and p[0] == 'LOAD':
-            loads.append((int(p[2], 16), int(p[1], 16), int(p[4], 16)))  # vaddr, offset, filesz
+    if is_pe(binary):
+        loads = pe_loads(binary)
+    else:
+        phdrs = subprocess.run(['llvm-readelf', '-lW', binary], capture_output=True, text=True).stdout
+        loads = []
+        for l in phdrs.splitlines():
+            p = l.split()
+            if p and p[0] == 'LOAD':
+                loads.append((int(p[2], 16), int(p[1], 16), int(p[4], 16)))  # vaddr, offset, filesz
     def off(va):
         for v, o, n in loads:
             if v <= va < v + n: return o + va - v
@@ -163,7 +196,7 @@ if __name__ == '__main__':
     binary = args[0] if args else 'build/albw'
     funcs, rets_float, leak, under = analyse(binary)
     if '--thunks' in sys.argv:
-        print(thunk_asm({c for _, c, _ in leak}))
+        print(thunk_asm({c for _, c, _ in leak}, is_pe(binary)))
     elif '--patch' in sys.argv:
         patch(binary, funcs, leak)
     else:

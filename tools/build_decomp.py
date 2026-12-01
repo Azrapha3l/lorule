@@ -50,6 +50,13 @@ ANDROID_FLAGS = ["-march=armv8-a", "-mfpu=neon-fp-armv8", "-mfloat-abi=hard", "-
                  "-fPIC", "-femulated-tls", "-D__ANDROID__", "-D__ANDROID_API__=" + ANDROID_API, "-D__ANDROID_MIN_SDK_VERSION__=" + ANDROID_API,
                  "--sysroot=" + _NDK_SYSROOT, "-isystem", os.path.join(_NDK_SYSROOT, "usr", "include", "arm-linux-androideabi")]
 ARCH64 = False  # --arch x86_64 (build/decomp64): low-4GB mode, see native/64BIT.md
+COFF = False    # --arch windows: 32-bit Windows COFF objects, standalone PE link is separate
+# --arch windows, C++ sources: MinGW's i386 C++ ABI passes `this` in %ecx (__thiscall, clang
+# ItaniumCXXABI::getDefaultMethodCallConv for windows-gnu), the Ghidra C sources and the Linux i386
+# ABI on the stack. The windows-itanium environment keeps the Itanium C++ ABI, COFF objects and the
+# same mangling with cdecl methods; it finds MinGW's headers through COFF_CPP_SYS (main()).
+COFF_CPP_TARGET = "i686-pc-windows-itanium"
+COFF_CPP_SYS = []
 COMPAT = os.path.join(ROOT, "native", "albw_native.h")
 
 # ------------------------------------------------------------------ rewrites
@@ -742,7 +749,7 @@ def call_roots(obj, funcs):
     return [f for f in funcs if f not in called]
 
 
-def pick_primary(addr, defs, kinds, obj=None):
+def pick_primary(addr, defs, kinds, obj=None, roots_fn=None):
     funcs = [d for d in defs if kinds.get(d, "").upper() in ("T", "W")]
     hexa = addr.upper()
     exact = [d for d in funcs if d == "func_" + hexa]
@@ -755,8 +762,8 @@ def pick_primary(addr, defs, kinds, obj=None):
         return min(named, key=len)
     if len(funcs) == 1:
         return funcs[0]
-    if obj and funcs:
-        roots = call_roots(obj, funcs)
+    if (obj or roots_fn) and funcs:
+        roots = roots_fn(funcs) if roots_fn else call_roots(obj, funcs)
         if len(roots) == 1:
             return roots[0]
     return None
@@ -777,14 +784,149 @@ def static_init(obj):
     return None
 
 
+def coff_normalize(obj, fin, path, addrs, matched_src):
+    """Step 3 for --arch windows: the ELF normalisation (localize / weaken / add-symbol, see
+    build_one) done on an i386 COFF object with tools/coff_sym.py. COFF names carry the C
+    underscore (_func_<ADDR>); the report uses the C names, like the ELF report.
+
+    Exports are weak externals whose default is the object's own definition (renamed
+    <name>.albw_def.<tag>): a strong native func_<ADDR> or the generated data_<ADDR> wins for
+    every caller, including this object's own relocations (redirected to the weak symbol)."""
+    import hashlib
+    from coff_sym import Coff
+    c = Coff(obj)
+    ext = c.externals()
+    tag = hashlib.md5(path.encode()).hexdigest()[:10]
+    cn = lambda n: n[1:] if n.startswith("_") else n   # COFF name -> C name
+    # the object's definitions, without compiler-made helper symbols (.refptr.X, .weak.X.default.Y)
+    defs = [cn(n) for n, (i, k) in ext.items() if k in "TD" and not n.startswith(".")]
+    kinds = {cn(n): k for n, (i, k) in ext.items() if k in "TD"}
+    idx = {cn(n): i for n, (i, k) in ext.items()}
+
+    def roots(funcs):
+        """Functions no other function of the object references (call_roots for COFF)."""
+        called = set()
+        for secnum, _, si in c.relocs():
+            s = c.syms[si]
+            if s and s[4] == 2 and s[2] > 0 and s[2] != secnum and c.is_code(secnum):
+                called.add(cn(s[0]))
+        return [f for f in funcs if f not in called]
+
+    def static_init_coff():
+        for i, s in c.symbols():
+            if s[0].startswith("__GLOBAL__sub_I_") and c.is_code(s[2]):
+                return s[2], s[1]
+        return None
+    prim, sinit = {}, {}
+    for a in addrs:
+        si = static_init_coff() if a in CTORS else None
+        if si:
+            sinit[a] = si
+            prim[a] = "func_" + a
+            continue
+        p = pick_primary(a, defs, kinds, roots_fn=roots)
+        if p:
+            prim[a] = p
+
+    def default_name(name):
+        return "_%s.albw_def.%s" % (name, tag)
+
+    def export_weak(name, i, redirect):
+        """name (C) becomes a weak external defaulting to symbol i (renamed unique)."""
+        c.rename(i, default_name(name))
+        c.globalize(i)
+        c.add_weak("_" + name, i, redirect)
+
+    def export_alias(name, secnum, value):
+        d = c.add_extern(default_name(name), secnum, value)
+        c.add_weak("_" + name, d)
+
+    exported = set(prim.values())
+    weakened = set()
+    for d in defs:
+        if d in exported:
+            continue
+        i = idx[d]
+        cref = canon_ref(d)
+        if kinds.get(d) == "D" and cref and cref.startswith("data_"):
+            # generated game data (gen_data.py) is the strong definition: weak under the canonical name
+            if cref in weakened:
+                c.localize(i, tag)   # a second local name for the same datum
+            else:
+                export_weak(cref, i, True)
+                weakened.add(cref)
+        else:
+            c.localize(i, tag)
+    # compiler-made pointer cells (.refptr.X, COMDAT "any"): private per object, or one object's
+    # cell for a name that is local here could serve another object's same-named local
+    for n, (i, k) in ext.items():
+        if n.startswith(".refptr.") and k == "D":
+            c.localize(i, tag)
+    for a, (secnum, value) in sinit.items():
+        export_alias("func_" + a.upper(), secnum, value)
+    # a body that is itself exported under its own address keeps that export when another address
+    # of the object aliases it (Ghidra fallbacks covering two addresses of identical code)
+    self_exported = {p for a, p in prim.items() if a not in sinit and p == "func_" + a.upper()}
+    for a, p in prim.items():
+        if a in sinit:
+            continue
+        want = "func_" + a.upper()
+        i = idx[p]
+        s = c.syms[i]
+        if matched_src and a.upper() in RETURNS_THIS:
+            impl = want + "__impl"
+            if p != want:
+                export_alias(impl, s[2], s[1])
+                if p not in self_exported:
+                    c.localize(i, tag)
+            else:
+                export_weak(impl, i, True)
+            continue
+        if p != want:
+            export_alias(want, s[2], s[1])
+            if p not in self_exported:
+                c.localize(i, tag)
+        else:
+            export_weak(want, i, True)
+    # references (undefined and weak-undefined) under any address-bearing name -> canonical
+    for n, (i, k) in ext.items():
+        if k in "UW":
+            cref = canon_ref(cn(n))
+            if cref and cref != cn(n):
+                c.rename(i, "_" + cref)
+    # the game runs its static constructors itself (albw_ctors): no MinGW constructor list entries
+    c.drop_sections(lambda nm: nm.startswith(".ctors") or nm.startswith(".dtors") or nm.startswith(".CRT$X"))
+    c.write(fin)
+    exports = {"_" + n for n in weakened} | {"_func_%s" % a.upper() for a in sinit}
+    for a, p in prim.items():
+        if a not in sinit:
+            exports.add("_func_%s%s" % (a.upper(), "__impl" if matched_src and a.upper() in RETURNS_THIS else ""))
+    defs, und = [], []
+    for n, (i, k) in c.externals().items():
+        if k == "W" and n in exports:
+            defs.append(cn(n))
+        elif k in "UW":
+            und.append(cn(n))
+    defs.sort()
+    und.sort()
+    return {"path": path, "addrs": addrs, "ok": True, "object": fin, "primary": prim,
+            "missing_primary": [a for a in addrs if a not in prim], "defs": defs, "und": und,
+            "data_defs": sorted(weakened),
+            "defaults": {d: default_name(d)[1:] for d in defs if d.startswith("func_")}}
+
+
+SOURCES_ONLY = False   # --sources-only
+
+
 def build_one(job):
     path, addrs, decomp_flags = job
     src = os.path.join(OUT, path)
-    obj = os.path.join(OUT, "obj", path + ".o")
+    obj = os.path.join(OUT, "obj", path + (".obj" if COFF else ".o"))
     fin = os.path.join(OUT, "obj", path + ".final.o")
     os.makedirs(os.path.dirname(obj), exist_ok=True)
     cpp = path.endswith((".cpp", ".cc"))
-    cmd = ["clang", "--target=" + TARGET, "-c", "-O1", "-g0", "-w", "-ffunction-sections",
+    cmd = ["clang", "--target=" + (COFF_CPP_TARGET if COFF and cpp else TARGET), *(COFF_CPP_SYS if COFF and cpp else []),
+           "-c", "-O1", "-g0", "-w", "-ffunction-sections",
            "-fdata-sections", "-fno-common", "-fno-strict-aliasing", "-fwrapv", "-fno-exceptions",
            "-ferror-limit=3", "-include", COMPAT,
            *FPFLAGS,
@@ -807,7 +949,18 @@ def build_one(job):
     matched_src = not path.startswith("ghidra_fallback/") and "/nonmatching/" not in path
     lay_file = fin + ".layout64"
     layout = []
-    if not (os.path.exists(fin) and os.path.getmtime(fin) >= os.path.getmtime(src)):
+    cache_obj = obj if COFF else fin
+    if COFF:
+        # MinGW's __forceinline expands to `extern inline`; two converted files apply it
+        # after `static`, which Clang rejects. Preserve their intended internal linkage.
+        source_text = open(src).read()
+        fixed_text = re.sub(r"\bstatic\s+__forceinline\b", "static inline", source_text)
+        if fixed_text != source_text:
+            with open(src, "w") as fh:
+                fh.write(fixed_text)
+            os.utime(src)
+    newest_input = os.path.getmtime(src)
+    if not (os.path.exists(cache_obj) and os.path.getmtime(cache_obj) >= newest_input):
         if not cpp and pmf_this_enabled() and "/ghidra_fallback/" in src:
             text = open(src).read()
             new_text = stack_arg_rewrite(pmf_this_rewrite(text))
@@ -817,6 +970,9 @@ def build_one(job):
             if new_text != text:
                 with open(src, "w") as fh:
                     fh.write(new_text)
+        if SOURCES_ONLY:   # the recompiled game only reads the converted sources (entry prototypes)
+            return {"path": path, "addrs": addrs, "ok": True, "primary": list(addrs), "layout64": None,
+                    "missing_primary": [], "defs": [], "und": []}
         r = subprocess.run(cmd + ["-o", obj, src], capture_output=True, text=True)
         for _ in range(8):  # 64-bit: symbol addresses stored into 4-byte pointers (tools/ptr32.py)
             bad = set(RE_BAD_CONST.findall(r.stderr)) if ARCH64 and r.returncode else set()
@@ -881,9 +1037,13 @@ def build_one(job):
             with open(lay_file, "w") as fh:
                 fh.write(" ".join(layout))
     else:
-        obj = fin  # already normalised: re-derive the report from it
+        obj = cache_obj  # already compiled (or normalized on ELF); re-derive the report from it
         if ARCH64 and matched_src and os.path.exists(lay_file):
             layout = open(lay_file).read().split()
+    if COFF:
+        # COFF's llvm-objcopy backend cannot localize or weaken symbols (ConfigManager.cpp,
+        # getCOFFConfig): tools/coff_sym.py makes the same link picture directly
+        return coff_normalize(obj, os.path.join(OUT, "obj", path + ".final.obj"), path, addrs, matched_src)
     defs, und, kinds = nm(obj)
     prim, sinit = {}, {}
     for a in addrs:
@@ -977,10 +1137,11 @@ def snapshot_main(a):
     os.environ["ALBW_FCONV"] = "0"
     snap = os.path.abspath(a.snapshot)
     import gen_data, struct as _st
-    code_bin = os.environ.get("ALBW_CODE_BIN") or os.path.join(ROOT, "build", "rom", "eu_code.bin")
+    import gamecode
+    region = gamecode.build_region()
+    code_bin = os.environ.get("ALBW_CODE_BIN") or os.path.join(ROOT, "build", "rom", region + "_code.bin")
     code = open(code_bin, "rb").read()
-    emap = json.load(open(os.path.join(snap, "eu_usa_map.json")))
-    fn_of = {int(v["eu"], 16): "func_" + k for k, v in emap.items()}
+    fn_of = gamecode.function_symbols(region, snap)
     ctors, _ = gen_data.init_tables(code, lambda x: _st.unpack_from("<I", code, x - 0x100000)[0], fn_of)
     CTORS = {c[5:] for c in ctors}
     rt3 = os.path.join(snap, "returns_this.json")   # what the snapshot's objects were built with
@@ -1004,11 +1165,23 @@ def snapshot_main(a):
         shutil.rmtree(inc)
     shutil.copytree(os.path.join(snap, "include"), inc)
     print("snapshot: %d sources updated, static constructors %d, returns-this %d" % (n, len(CTORS), len(RETURNS_THIS)))
+    if COFF:
+        # objects are reused by modification time only: a change of target / float flags rebuilds all
+        sig = " ".join([TARGET, COFF_CPP_TARGET] + FPFLAGS)
+        stamp = os.path.join(OUT, "obj", "flags.txt")
+        if os.path.isdir(os.path.dirname(stamp)) and (not os.path.exists(stamp) or open(stamp).read() != sig):
+            print("compile flags changed (%s): rebuilding every object" % sig)
+            shutil.rmtree(os.path.dirname(stamp))
+        os.makedirs(os.path.dirname(stamp), exist_ok=True)
+        open(stamp, "w").write(sig)
     jobs = []
     for path, addrs in json.load(open(os.path.join(snap, "jobs.json"))):
         if not addrs:
             m = re.search(r"func_([0-9A-F]{8})", path)
             addrs = [m.group(1)] if m else []
+        selected = {x.upper() for x in a.only.split(",") if x}
+        if selected and not selected.intersection(x.upper() for x in addrs):
+            continue
         jobs.append((path, addrs, None))
     done = [0]
 
@@ -1026,8 +1199,13 @@ def snapshot_main(a):
     for r in ok:
         defined.update(r["defs"])
     und = collections.Counter(u for r in ok for u in r["und"] if u not in defined)
-    rep = {"objects": [os.path.join(OUT, "obj", r["path"] + ".final.o") for r in ok],
+    rep = {"objects": [r.get("object", os.path.join(OUT, "obj", r["path"] + ".final.o")) for r in ok],
            "sources": len(jobs), "compiled": len(ok), "failed": bad, "unresolved": dict(und.most_common())}
+    if COFF:
+        # game data the objects define themselves (weak data_<ADDR>): gen_data.py must define it too
+        rep["data_defs"] = sorted({d for r in ok for d in r.get("data_defs", [])})
+        # func_<ADDR> -> its decompiled body's own name (native/wraps.txt: func_<ADDR>__decomp)
+        rep["defaults"] = {k: v for r in ok for k, v in r.get("defaults", {}).items()}
     json.dump(rep, open(os.path.join(OUT, "report.json"), "w"), indent=1)
     print("compiled %d / %d sources%s" % (len(ok), len(jobs), "" if not bad else ", FAILED: %d (first: %s)" % (len(bad), bad[0])))
     return 0 if not bad else 1
@@ -1038,13 +1216,33 @@ def main():
     ap.add_argument("--decomp", default=os.path.join(ROOT, "..", "albw-decomp-ai"))
     ap.add_argument("--jobs", type=int, default=albw_jobs())
     ap.add_argument("--only", default="")
+    ap.add_argument("--sources-only", action="store_true",
+                    help="write the converted sources and report, compile nothing (tools/recomp/build_game.py "
+                         "reads the prototypes; the recompiled game needs no decomp objects)")
     ap.add_argument("--snapshot", default="",
                     help="build from a source snapshot (tools/export_snapshot.py: decomp/), no Ghidra dump or decomp repo")
-    ap.add_argument("--arch", choices=("x86", "x86_64", "armhf", "android"), default="x86",
+    ap.add_argument("--arch", choices=("x86", "x86_64", "armhf", "android", "windows"), default="x86",
                     help="x86 = 32-bit intermediate build; x86_64 = the release target (tracks 64-bit health). "
-                         "armhf = 32-bit ARM Linux (build/decomp-armhf); android = 32-bit ARM Android (build/decomp-android)")
+                         "armhf = 32-bit ARM Linux (build/decomp-armhf); android = 32-bit ARM Android (build/decomp-android); "
+                         "windows = 32-bit Windows COFF objects (not a linked release yet)")
     a = ap.parse_args()
-    global OUT, TARGET, CTORS, ARCH64, FPFLAGS
+    global SOURCES_ONLY
+    SOURCES_ONLY = a.sources_only
+    global OUT, TARGET, CTORS, ARCH64, COFF, FPFLAGS
+    if a.arch == "windows":
+        OUT, TARGET, COFF = os.path.join(ROOT, "build", "decomp-windows"), "i686-w64-windows-gnu", True   # same float model as x86 (SSE, no contraction)
+        # structs returned through a hidden pointer at every size, as on Linux i386 (Windows i386 returns
+        # up to 8 bytes in eax:edx): Ghidra-derived prototypes disagree about struct sizes, harmless
+        # only when the mechanism does not depend on the size
+        FPFLAGS = FPFLAGS + ["-fpcc-struct-return"]
+        # MinGW's system include directories, for the windows-itanium C++ compiles
+        drv = subprocess.run(["clang", "-###", "--target=" + TARGET, "-x", "c++", "-c", os.devnull],
+                             capture_output=True, text=True).stderr
+        args = re.findall(r'"([^"]*)"', drv)
+        COFF_CPP_SYS[:] = sum((["-isystem", args[i + 1]] for i, x in enumerate(args[:-1])
+                               if x in ("-internal-isystem", "-internal-externc-isystem")
+                               and "lib/clang" not in args[i + 1].replace("\\", "/")), [])
+        os.environ["ALBW_ARCH"] = "windows"
     if a.arch == "armhf":
         OUT, TARGET, FPFLAGS = os.path.join(ROOT, "build", "decomp-armhf"), "armv7a-linux-gnueabihf", ARM_FLAGS
         os.environ["ALBW_ARCH"] = "armhf"
@@ -1054,6 +1252,8 @@ def main():
     if a.arch == "x86_64":
         OUT, TARGET, ARCH64 = os.path.join(ROOT, "build", "decomp64"), "x86_64-linux-gnu", True
         os.environ["ALBW_ARCH"] = "x86_64"  # gen_stubs.system_symbols(): 64-bit libraries
+    if a.arch == "windows" and not a.snapshot:
+        ap.error("--arch windows is currently a raw COFF compile probe and requires --snapshot")
     if a.snapshot:
         return snapshot_main(a)
     decomp = os.path.abspath(a.decomp)
@@ -1061,9 +1261,11 @@ def main():
     # the game's static constructors (their source's _GLOBAL__sub_I_* is the function)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import gen_data, struct as _st
-    code = open(os.path.join(decomp, "rom", "eu_code.bin"), "rb").read()
-    emap = json.load(open(os.path.join(decomp, "shared", "eu_usa_map.json")))
-    fn_of = {int(v["eu"], 16): "func_" + k for k, v in emap.items()}
+    import gamecode
+    region = gamecode.build_region()
+    code_bin = os.environ.get("ALBW_CODE_BIN") or os.path.join(decomp, "rom", region + "_code.bin")
+    code = open(code_bin, "rb").read()
+    fn_of = gamecode.function_symbols(region, decomp, os.path.join(decomp, "shared", "eu_usa_map.json"))
     ctors, _ = gen_data.init_tables(code, lambda x: _st.unpack_from("<I", code, x - 0x100000)[0], fn_of)
     CTORS = {c[5:] for c in ctors}
     print("static constructors: %d" % len(CTORS))

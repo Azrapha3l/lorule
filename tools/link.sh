@@ -32,13 +32,18 @@ if [[ $ARCH == android ]]; then
     ASFLAGS=(--target=armv7a-linux-gnueabihf -march=armv8-a -mfpu=neon-fp-armv8 -mfloat-abi=hard -fPIC)
 fi
 export ALBW_ARCH=$ARCH
+CODE_REGION=${ALBW_CODE_REGION:-$(cat build/rom/region 2>/dev/null || echo eu)}
+[[ $CODE_REGION == eu || $CODE_REGION == usa ]] || { echo "unknown game-code region: $CODE_REGION"; exit 1; }
 CFLAGS=("${MFLAGS[@]}" -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing "${FPFLAGS[@]}")
+[[ $CODE_REGION == usa ]] && CFLAGS+=(-DALBW_GAME_REGION_USA)
 # ALBW_SANITIZE=1: AddressSanitizer + UndefinedBehaviorSanitizer on the native layer (platform,
 # runtime, SDK replacements, native game functions) -> build/albw-san, objects in build/nobj-san;
 # the decompiled objects stay uninstrumented (ASan still checks their malloc / memcpy / memset
 # calls). The normal build/albw is untouched.
 NOBJ=$B/nobj OUT=$B/albw LDSAN=()
+[[ $CODE_REGION == usa ]] && NOBJ=$B/nobj-usa
 [[ $ARCH == armhf ]] && NOBJ=$B/nobj-armhf
+[[ $ARCH == armhf && $CODE_REGION == usa ]] && NOBJ=$B/nobj-armhf-usa
 [[ $ARCH == android ]] && NOBJ=$B/nobj-android OUT=$B/android/libmain.so
 [[ $ARCH == android ]] && CFLAGS+=(-DALBW_ANDROID -DALBW_GLES -include native/include/android_compat.h
                                    '-DSDLCALL=__attribute__((pcs("aapcs")))')
@@ -71,7 +76,8 @@ SDL=$(PKG_CONFIG_LIBDIR=$PCP pkg-config --cflags --libs sdl3)
 # game inputs: the decomp repository next to this one (development) or the in-repo snapshot +
 # the .code extracted from your ROM (tools/extract_code.py, build.sh)
 DECOMP_MAP=../albw-decomp-ai/shared/eu_usa_map.json; [[ -f $DECOMP_MAP ]] || DECOMP_MAP=decomp/eu_usa_map.json
-CODE_BIN=${ALBW_CODE_BIN:-build/rom/eu_code.bin}; [[ -f $CODE_BIN ]] || CODE_BIN=../albw-decomp-ai/rom/eu_code.bin
+CODE_BIN=${ALBW_CODE_BIN:-build/rom/${CODE_REGION}_code.bin}
+if [[ ! -f $CODE_BIN && $CODE_REGION == eu ]]; then CODE_BIN=../albw-decomp-ai/rom/eu_code.bin; fi
 
 mkdir -p $B/native
 # round 3 stage 1 builds lack FCONV (float<->int Ghidra copies as bit copies): rebuild the affected
@@ -125,8 +131,14 @@ llvm-nm -A --defined-only @$B/objs_pre.txt 2>/dev/null | awk '$3 ~ /^[VvWw]$/ &&
 { grep -rhoE "&DAT_00[1-6][0-9a-f]{5}\b" $DEC/ghidra_fallback $DEC/src native/game native/robust \
       native/gameplay native/sdk native/compilefix native/hot native/framework native/core native/route 2>/dev/null \
       | sed 's/^&//'; [[ -f decomp/addr_taken.txt ]] && cat decomp/addr_taken.txt; } | sort -u > $B/addr_taken_pool.txt
+GEN_DATA_REGION=()
+if [[ $CODE_REGION == usa ]]; then
+    GEN_DATA_REGION=(--decomp decomp)
+else
+    GEN_DATA_REGION=(--map "$DECOMP_MAP")
+fi
 python3 tools/gen_data.py --addr-taken $B/addr_taken_pool.txt --code "$CODE_BIN" --report $DEC/report.json \
-    --map "$DECOMP_MAP" --extra $B/native_syms.txt >/dev/null
+    "${GEN_DATA_REGION[@]}" --extra $B/native_syms.txt >/dev/null
 clang "${ASFLAGS[@]}" -c $B/data/gamedata.s -o $B/data/gamedata.o
 # Android: a shared library is relocated at load time, and the game's read-only data (vtables, tables of
 # function pointers) holds addresses: writable, so the loader can fill them in (no text relocations)

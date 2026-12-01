@@ -10,6 +10,99 @@
  * calls in the handler (write/open/close, backtrace pre-warmed at install so it does not load
  * libgcc from inside the handler). */
 #define _GNU_SOURCE
+#ifdef ALBW_NATIVE_PE
+/* Windows PE build: an unhandled-exception filter reports the same essentials (exception, fault
+ * address, faulting instruction, presented frame number, backtrace as module+offset; func_<ADDR>
+ * names come from the linker map build/win/albw.exe.map) to stderr and the crash log, then lets
+ * Windows' default handling run. ALBW_CRASH_HANDLER=0 leaves it alone. */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <execinfo.h>
+#include "runtime.h"
+
+extern long g_plat_frames; /* native/platform/platform.c */
+static char g_log_path[512];
+uintptr_t albw_code_lo, albw_code_hi;
+void albw_code_range_init(void);
+
+static void report(FILE *out, EXCEPTION_POINTERS *ep) {
+    EXCEPTION_RECORD *er = ep->ExceptionRecord;
+    CONTEXT *c = ep->ContextRecord;
+    fprintf(out, "\n=== albw crash: exception 0x%08lX at %p, frame %ld\n", er->ExceptionCode, er->ExceptionAddress,
+            g_plat_frames);
+    if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
+        fprintf(out, "%s address %p\n", er->ExceptionInformation[0] == 1 ? "write to" : er->ExceptionInformation[0] == 8 ?
+                "execute at" : "read from", (void *)er->ExceptionInformation[1]);
+#if defined(__i386__)
+    fprintf(out, "eip %08lx esp %08lx ebp %08lx eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx\n",
+            c->Eip, c->Esp, c->Ebp, c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi);
+    /* return addresses found on the faulting stack (frame pointers are not kept by the game code) */
+    uint32_t *sp = (uint32_t *)(uintptr_t)c->Esp;
+    int shown = 0;
+    fprintf(out, "stack code addresses:\n");
+    for (int i = 0; i < 2048 && shown < 24; i++) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery(sp + i, &mi, sizeof mi) || mi.State != MEM_COMMIT) break;
+        uintptr_t v = sp[i];
+        if (v >= albw_code_lo && v < albw_code_hi) {
+            fprintf(out, "  [esp+%#x] %08lx\n", 4 * i, (unsigned long)v);
+            shown++;
+        }
+    }
+#else
+    (void)c;
+#endif
+    fflush(out);
+}
+
+static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep) {
+    static volatile LONG once;
+    if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    report(stderr, ep);
+    if (g_log_path[0]) {
+        FILE *f = fopen(g_log_path, "a");
+        if (f) { report(f, ep); fclose(f); }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void runtime_install_crash_handler(void) {
+    const char *off = getenv("ALBW_CRASH_HANDLER");
+    if (off && !strcmp(off, "0")) return;
+    const char *p = getenv("ALBW_CRASH_LOG"), *st = getenv("XDG_STATE_HOME"), *la = getenv("LOCALAPPDATA");
+    if (p && *p) snprintf(g_log_path, sizeof g_log_path, "%s", p);
+    else if (st && *st) snprintf(g_log_path, sizeof g_log_path, "%s/albw-port/crash.log", st);
+    else if (la && *la) snprintf(g_log_path, sizeof g_log_path, "%s/albw-port/crash.log", la);
+    if (g_log_path[0]) {
+        char d[512];
+        snprintf(d, sizeof d, "%s", g_log_path);
+        for (char *q = d + 1; *q; q++)
+            if (*q == '/' || *q == 0x5C) { char k = *q; *q = 0; CreateDirectoryA(d, NULL); *q = k; }
+    }
+    if (!albw_code_hi) albw_code_range_init();
+    SetUnhandledExceptionFilter(on_crash);
+}
+
+/* the executable's code sections (robust_pmf.h), from the PE headers of the running image */
+void albw_code_range_init(void) {
+    uint8_t *base = (uint8_t *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    albw_code_lo = albw_code_hi = 0;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
+        if (!(s->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        uintptr_t lo = (uintptr_t)base + s->VirtualAddress, hi = lo + s->Misc.VirtualSize;
+        if (!albw_code_hi || lo < albw_code_lo) albw_code_lo = lo;
+        if (hi > albw_code_hi) albw_code_hi = hi;
+    }
+    if (!albw_code_hi) { albw_code_lo = 0; albw_code_hi = UINTPTR_MAX; }
+}
+#else /* Linux / Android */
 #include <errno.h>
 #include <execinfo.h>
 #include <fcntl.h>
@@ -218,3 +311,4 @@ void albw_code_range_init(void) {
     dl_iterate_phdr(code_range_cb, 0);
     if (!albw_code_hi) { albw_code_lo = 0; albw_code_hi = UINTPTR_MAX; }   /* unknown: never reject */
 }
+#endif /* !ALBW_NATIVE_PE */

@@ -20,6 +20,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
+CODE_REGION=${ALBW_CODE_REGION:-$(cat build/rom/region 2>/dev/null || echo eu)}
+[[ $CODE_REGION == eu || $CODE_REGION == usa ]] || { echo "unknown game-code region: $CODE_REGION"; exit 1; }
 SDL_VER=3.4.20
 ZLIB_VER=1.3.1
 MESA_VER=26.2.1
@@ -33,7 +35,7 @@ mkdir -p "$DEPS" build/win
 # (-femulated-tls: thread-local variables through pthread keys; -fno-stack-protector for the native
 #  layer; the decompiled objects' canary reads are patched by the loader)
 echo "== game program (Windows variant)"
-ALBW_LINK_OUT=build/win/albw ALBW_NOBJ=build/nobj-win \
+ALBW_CODE_REGION="$CODE_REGION" ALBW_LINK_OUT=build/win/albw ALBW_NOBJ="build/nobj-win-$CODE_REGION" \
 ALBW_EXTRA_CFLAGS="-femulated-tls -fno-stack-protector -DALBW_WINDOWS" \
 ALBW_FCONV_INTERIM=${ALBW_FCONV_INTERIM:-0} ALBW_JOBS=${ALBW_JOBS:-2} tools/link.sh | tail -1
 
@@ -86,9 +88,11 @@ if [[ -f $MESA/x86/opengl32.dll ]]; then
     cp "$MESA"/x86/{opengl32.dll,libgallium_wgl.dll} "$OUT/mesa/" 2>/dev/null || cp "$MESA"/x86/*.dll "$OUT/mesa/"
 fi
 cp windows/HOW_TO_PLAY.txt "$OUT/HOW TO PLAY.txt"
-[[ -f VERSION ]] && cp VERSION "$OUT/VERSION"
 mkdir -p "$OUT/roms"
-printf "Put your decrypted .3ds file (European release) in this folder, then double-click ALBW.exe.\r\n" > "$OUT/roms/PUT YOUR 3DS FILE HERE.txt"
+RELEASE_NAME="European"; [[ $CODE_REGION == usa ]] && RELEASE_NAME="USA"
+printf "Put your own decrypted %s release .3ds file in the roms folder, then double-click ALBW.exe.\r\n" \
+    "$RELEASE_NAME" > "$OUT/roms/PUT YOUR 3DS FILE HERE.txt"
+[[ -f VERSION ]] && cp VERSION "$OUT/VERSION"
 rm -f build/ALBW-windows.zip
 (cd "$OUT" && 7z a -tzip -mx=9 "$ROOT/build/ALBW-windows.zip" . >/dev/null 2>&1 || zip -qr "$ROOT/build/ALBW-windows.zip" .)
 echo "== done: $OUT/ and build/ALBW-windows.zip"

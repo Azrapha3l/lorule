@@ -555,7 +555,7 @@ void albw_ss_fp_tail_work(void) {
     albw_os_ss_release_all();
     host_hold(0);
 }
-#if defined(__i386__)   /* only i386 states had that frame (ss_convert.c frame_point_tail) */
+#if defined(__i386__) && !defined(ALBW_NATIVE_PE)   /* only i386 states had that frame (ss_convert.c frame_point_tail; no conversion on PE) */
 __asm__(".text\n.globl albw_ss_fp_tail\n.type albw_ss_fp_tail, @function\nalbw_ss_fp_tail:\n"
         "    call albw_ss_fp_tail_work\n"
         "    addl g_ss_fp_tail_frame, %esp\n"

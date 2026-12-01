@@ -10,7 +10,7 @@
  *   same results.
  * The wrappers are defined under the C23 names, so the compiler's redirected references resolve
  * here (strong definitions in the executable win over the shared library). */
-#ifdef __i386__
+#if defined(__i386__) && !defined(ALBW_NATIVE_PE)
 #include <stdarg.h>
 /* hidden: the executable exports its symbols (-rdynamic); an exported fmodf made the versioned
  * fmodf@GLIBC_2.0 lookup bind back to this wrapper on glibc 2.39 (endless recursion) */

@@ -12,7 +12,30 @@
  * marked returns_twice (runtime.h) so the compiler keeps nothing else live in registers across it. */
 #include "runtime.h"
 
-#if defined(__i386__)
+#if defined(ALBW_NATIVE_PE)
+/* COFF/i386 spells external C symbols with a leading underscore and does not use ELF's
+ * .type/.note.GNU-stack directives. The register/stack layout is still the 32-bit cdecl ABI. */
+__asm__(
+    ".text\n"
+    ".globl _albw_ctx_save\n_albw_ctx_save:\n"
+    "  movl 4(%esp), %eax\n"
+    "  movl %ebx, 0(%eax)\n  movl %esi, 4(%eax)\n  movl %edi, 8(%eax)\n  movl %ebp, 12(%eax)\n"
+    "  leal 4(%esp), %ecx\n  movl %ecx, 16(%eax)\n"
+    "  movl (%esp), %ecx\n  movl %ecx, 20(%eax)\n"
+    "  xorl %eax, %eax\n  ret\n"
+    ".globl _albw_ctx_jump\n_albw_ctx_jump:\n"
+    "  movl 4(%esp), %edx\n  movl 8(%esp), %eax\n"
+    "  movl 0(%edx), %ebx\n  movl 4(%edx), %esi\n  movl 8(%edx), %edi\n  movl 12(%edx), %ebp\n"
+    "  movl 16(%edx), %esp\n  jmp *20(%edx)\n"
+    ".globl _albw_ctx_run_on\n_albw_ctx_run_on:\n"
+    "  movl 4(%esp), %eax\n  movl 8(%esp), %ecx\n  movl 12(%esp), %edx\n"
+    "  movl %eax, %esp\n  andl $-16, %esp\n  subl $12, %esp\n  pushl %edx\n  call *%ecx\n  ud2\n"
+    ".globl _albw_win_call_on_stack\n_albw_win_call_on_stack:\n"
+    "  pushl %ebx\n  movl %esp, %ebx\n"
+    "  movl 8(%ebx), %eax\n  movl 12(%ebx), %ecx\n  movl 16(%ebx), %edx\n"
+    "  movl %eax, %esp\n  andl $-16, %esp\n  subl $12, %esp\n  pushl %edx\n  call *%ecx\n"
+    "  movl %ebx, %esp\n  popl %ebx\n  ret\n");
+#elif defined(__i386__)
 __asm__(
     ".text\n"
     ".globl albw_ctx_save\n.type albw_ctx_save,@function\nalbw_ctx_save:\n"
@@ -62,7 +85,9 @@ __asm__(
 #else
 #error "save-state contexts: i386 / x86-64 / ARM only"
 #endif
+#if !defined(ALBW_NATIVE_PE)
 __asm__(".section .note.GNU-stack,\"\",%progbits\n.text\n");
+#endif
 
 uintptr_t albw_ctx_sp(const AlbwCtx *c) {
 #if defined(__i386__)
@@ -78,7 +103,12 @@ uintptr_t albw_ctx_sp(const AlbwCtx *c) {
  * one process-wide __stack_chk_guard in ld.so's read-only-after-relocation data). Every run
  * picks a random one; frames restored from a state carry the saving run's, so a loading thread takes
  * the saved value (threads created later copy it from their creator). */
-#if defined(__arm__)
+#if defined(ALBW_NATIVE_PE)
+/* PE builds disable compiler stack protectors; keep the save-state ABI slot deterministic. */
+static uintptr_t g_pe_canary = 0x2f6a91c3u;
+uintptr_t albw_canary_get(void) { return g_pe_canary; }
+void albw_canary_set(uintptr_t v) { g_pe_canary = v; }
+#elif defined(__arm__)
 #include <sys/mman.h>
 #include <unistd.h>
 extern uintptr_t __stack_chk_guard;

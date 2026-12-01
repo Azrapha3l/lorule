@@ -486,10 +486,17 @@ uint32_t func_003DB6A0(uint32_t *out_steps) {
 /* 3DS system language codes: 0 JP, 1 EN, 2 FR, 3 DE, 4 IT, 5 ES, 6 ZH, 7 KO, 8 NL, 9 PT, 10 RU,
  * 11 TW. The EU build handles 1-5 (USA 00297AD8). Override: ALBW_LANGUAGE=<code>. */
 #define CFG_DEFAULT_LANGUAGE 1
-/* SecureInfoGetRegion: 0 JPN, 1 USA, 2 EUR, 3 AUS, 4 CHN, 5 KOR, 6 TWN. The code/data come from
- * the EU ROM (eu_code.bin), so the console region is EUR. Override: ALBW_REGION=<code>. */
+/* SecureInfoGetRegion: 0 JPN, 1 USA, 2 EUR, 3 AUS, 4 CHN, 5 KOR, 6 TWN. Match the build's ROM;
+ * override the region at run time with ALBW_REGION=<code>. */
+#ifdef ALBW_GAME_REGION_USA
+#define CFG_DEFAULT_REGION 1
+#define CFG_COUNTRY_CODE 49
+#define CFG_COUNTRY_NAME "United States"
+#else
 #define CFG_DEFAULT_REGION 2
-#define CFG_COUNTRY_UK 110
+#define CFG_COUNTRY_CODE 110
+#define CFG_COUNTRY_NAME "United Kingdom"
+#endif
 #define CFG_USERNAME "Link"
 
 /* language code from a name or number: "fr", "French", "fr_FR.UTF-8", "2"; -1 = not recognised */
@@ -551,10 +558,10 @@ static void cfg_block(uint32_t block, uint8_t *out, uint32_t size) {
         if (size >= 2) { out[0] = 1; out[1] = 1; }
         break;
     case 0x000B0000:  /* country info: [2] = state/province, [3] = country code */
-        if (size >= 4) { out[2] = 0; out[3] = CFG_COUNTRY_UK; }
+        if (size >= 4) { out[2] = 0; out[3] = CFG_COUNTRY_CODE; }
         break;
     case 0x000B0001:  /* country name, 16 languages x 64 UTF-16 units */
-        for (uint32_t off = 0; off + 128 <= size; off += 128) put_utf16(out + off, 64, "United Kingdom");
+        for (uint32_t off = 0; off + 128 <= size; off += 128) put_utf16(out + off, 64, CFG_COUNTRY_NAME);
         break;
     case 0x000B0002:  /* state name: none */
     case 0x000B0003:  /* coordinates: 0 */

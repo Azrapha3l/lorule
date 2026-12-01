@@ -12,15 +12,17 @@ Writes build/data/gamedata.s (never committed: it is game data) with
   - Ghidra literal-pool names (uRam<EU>, puRam<EU>, DAT_<EU>, ...) used by the Ghidra-derived
     sources, defined as the word they name (pool words live in the code section).
 
-USA and EU builds have identical data layout (same section bases and sizes; 97.8% of data
-references verified identical), so an EU code.bin plus the EU->USA function map works until a
-USA dump is available. With a USA code.bin, omit --map.
+USA and EU builds have identical data section bases and sizes (97.8% of data references were
+verified identical). With USA code, omit --map for direct USA function pointers; the Ghidra
+literal labels retain EU addresses, so this tool rebases their code-section locations using the
+function-start address map.
 """
 import argparse
 import json
 import os
 import re
 import struct
+from gamecode import build_region, eu_code_address_to_usa, function_symbols
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT, RO, DATA = 0x00100000, 0x00693000, 0x006FF000
@@ -37,7 +39,22 @@ LABEL_NAME = re.compile(r"^(?:[su]_.*_|_DAT_)([0-9a-f]{8})$")  # Ghidra full-ana
 ADDR_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]*_(?:0x)?([0-9A-Fa-f]{8})$")
 
 
+# Windows PE (--coff): the PE linker cannot place a section at an address (no --section-start), so
+# the game data is linked as staging copies (.albwro / .albwrw) that native/runtime/pe_gamedata.c
+# copies to the same fixed addresses before any game code runs; every reference to game data
+# (data_<ADDR>, pointer words) is the absolute fixed address, never the staging copy.
+COFF = False
+FIXED = {"ro": 0x30000000, "data": 0x30100000, "bss": 0x30200000}
+
+
 def section_ref(a):
+    if COFF:
+        # symbolic (absolute symbols at the fixed addresses, coff_asm): a plain ".long 0x..." means
+        # "not a pointer" to the pool-word logic in main()
+        for base, size, k in ((RO, RO_SIZE, "ro"), (DATA, DATA_SIZE, "data"), (BSS, BSS_SIZE, "bss")):
+            if base <= a < base + size:
+                return "_albw_%s + 0x%X" % (k, a - base)
+        return None
     if RO <= a < RO + RO_SIZE:
         return "albw_ro + 0x%X" % (a - RO)
     if DATA <= a < BSS:
@@ -200,6 +217,55 @@ def halfword_table_words(ws, is_ptr):
     return out
 
 
+def coff_asm(lines):
+    """The ELF assembly of main() as i386 COFF assembly: C symbol names with the leading
+    underscore, COFF section flags, staging sections for the fixed-address data plus the table
+    native/runtime/pe_gamedata.c copies them with (albw_pe_gamedata)."""
+    sec_map = {".albw_ro": ".albwro", ".albw_rw": ".albwrw"}
+    # the fixed addresses first, so every "_albw_ro + off" folds to a constant
+    out = ["    .globl _albw_ro", "    .set _albw_ro, 0x%08X" % FIXED["ro"],
+           "    .globl _albw_data", "    .set _albw_data, 0x%08X" % FIXED["data"],
+           "    .globl _albw_bss", "    .set _albw_bss, 0x%08X" % FIXED["bss"]]
+    skip_zi = False
+    for l in lines:
+        s = l.strip()
+        m = re.match(r'^\.section ([^,]+),"(\w*)"(,%nobits)?$', s)
+        if m:
+            name, flags = m.group(1), m.group(2)
+            skip_zi = name == ".albw_zi"   # .bss: the runtime zeroes 0x30200000 itself
+            if skip_zi:
+                continue
+            out.append('    .section %s,"%s"' % (sec_map.get(name, name), "dw" if "w" in flags else "dr"))
+            continue
+        if skip_zi:
+            continue
+        m = re.match(r"^\.globl (\S+)$", s)
+        if m:
+            name = {"albw_ro": "albw_ro_image", "albw_data": "albw_data_image"}.get(m.group(1), m.group(1))
+            out.append("    .globl _" + name)
+            continue
+        m = re.match(r"^\.set (\S+), (.+)$", s)
+        if m:
+            out.append("    .set _%s, %s" % (m.group(1), m.group(2)))
+            continue
+        m = re.match(r"^([A-Za-z_.$][\w.$]*):$", s)
+        if m:
+            name = {"albw_ro": "albw_ro_image", "albw_data": "albw_data_image"}.get(m.group(1), m.group(1))
+            out.append("_%s:" % name)
+            continue
+        m = re.match(r"^\.(?:long|dc\.a) ([A-Za-z_][\w.$]*)$", s)
+        if m:
+            out.append("    .long _" + m.group(1))
+            continue
+        out.append(l)
+    out += [# (staging source or 0 = zero fill, fixed address, size) x 3
+            '    .section .rdata.albw_pe,"dr"', "    .p2align 2", "    .globl _albw_pe_gamedata", "_albw_pe_gamedata:",
+            "    .long _albw_ro_image, 0x%08X, 0x%X" % (FIXED["ro"], RO_SIZE),
+            "    .long _albw_data_image, 0x%08X, 0x%X" % (FIXED["data"], DATA_SIZE),
+            "    .long 0, 0x%08X, 0x%X" % (FIXED["bss"], BSS_SIZE)]
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--code", required=True)
@@ -209,25 +275,33 @@ def main():
     ap.add_argument("--addr-taken", help="file with the DAT_ names the sources use as &DAT_ (address)")
     ap.add_argument("--report", default=os.path.join(ROOT, "build", "decomp", "report.json"))
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "data", "gamedata.s"))
+    ap.add_argument("--coff", action="store_true", help="i386 COFF assembly for the Windows PE link")
     a = ap.parse_args()
+    global COFF
+    COFF = a.coff
     code = open(a.code, "rb").read()
     addr_taken = set(open(a.addr_taken).read().split()) if a.addr_taken else set()
     rd = lambda addr: struct.unpack_from("<I", code, addr - TEXT)[0]
     text_end = TEXT + (RO - TEXT)
 
-    # code address in this binary -> USA function name
-    if a.map:
-        fn_of = {int(v["eu"], 16): "func_" + k for k, v in json.load(open(a.map)).items()}
-        extra = os.path.join(ROOT, "native", "extra_functions.json")
-        if os.path.exists(extra):  # functions only reached through pointers (USA -> EU)
-            fn_of.update({int(eu, 16): "func_" + usa for usa, eu in json.load(open(extra)).items()})
-    else:
-        starts = json.load(open(os.path.join(a.decomp, "funcs.json")))["starts"]
-        fn_of = {s: "func_%08X" % s for s in starts}
+    # EU code needs EU->USA function remapping. USA code already has canonical USA addresses,
+    # while Ghidra literal labels remain EU addresses and are rebased through the same map below.
+    region = build_region(default="eu" if a.map else "usa")
+    if region == "usa" and a.map:
+        ap.error("--map is for EU code; omit it when --code is a USA build")
+    map_path = a.map or os.path.join(a.decomp, "eu_usa_map.json")
+    fn_of = function_symbols(region, a.decomp, a.map)
+
     unresolved = dict(json.load(open(a.report))["unresolved"])
     if a.extra and os.path.exists(a.extra):
         for name in open(a.extra).read().split():
             unresolved.setdefault(name, 1)
+    # every EU .text label the sources use (gamecode.eu_code_address_to_usa: literal pools of edited functions)
+    eu_labels = sorted({int(m.group(1), 16) for m in (POOL_NAME.match(s) or LABEL_NAME.match(s) for s in unresolved)
+                        if m and TEXT <= int(m.group(1), 16) < text_end})
+
+    def code_addr(addr):
+        return eu_code_address_to_usa(addr, map_path, rd, eu_labels) if region == "usa" else addr
 
     cstr = {}
     out_cstr = []
@@ -260,6 +334,17 @@ def main():
             return ".long %s" % r
         return ".long 0x%08X" % w
 
+    missing = {}
+
+    def missing_fn(addr, w):
+        """A USA .rodata word (a vtable slot) holding an ARM function start that no decompiled
+        function covers (USA 00220F20, 001B369C, 00221378): as a raw 3DS address a call jumped into
+        nowhere; native/runtime/fatal.c albw_missing_fn names the problem instead."""
+        if region != "usa" or not (TEXT <= w < text_end) or w % 4 or w in fn_of or (rd(w) & 0xFFFF0000) != 0xE92D0000:
+            return None
+        missing.setdefault(w, []).append(addr)
+        return ".long albw_missing_fn"
+
     out = ["# generated by gen_data.py from %s: game data, never commit" % os.path.basename(a.code),
            "    .section .albw_ro,\"a\"", "    .p2align 4", "    .globl albw_ro", "albw_ro:"]
     nptr = 0
@@ -279,7 +364,8 @@ def main():
         text = [t or h or i in fixed for i, (t, h) in enumerate(zip(text, half))]
         for off in range(0, size - size % 4, 4):
             w = ws[off // 4]
-            s = ".long 0x%08X" % w if text[off // 4] else word(base + off, w)
+            s = ".long 0x%08X" % w if text[off // 4] else \
+                ((missing_fn(base + off, w) if name == "ro" else None) or word(base + off, w))
             nptr += not s.startswith(".long 0x")
             out.append("    " + s)
         for off in range(size - size % 4, size):
@@ -307,6 +393,7 @@ def main():
             if r:  # string/data in the data sections: same address in USA and EU
                 out += ["    .globl %s" % sym, "    .set %s, %s" % (sym, r)]
             elif TEXT <= addr < text_end and sym[0] in "su":  # string placed among the code
+                addr = code_addr(addr)
                 if sym.startswith("u_"):  # UTF-16 string: up to the 16-bit NUL
                     o = addr - TEXT
                     while code[o:o + 2] != b"\0\0":
@@ -324,6 +411,7 @@ def main():
                 # name-entry button animation never finished, boot stop 101). Emit the words as the
                 # literal-pool names are (word at addr, relocated like any pool word, then the next
                 # word raw for 8-byte reads)
+                addr = code_addr(addr)
                 lines = ["    .section .rodata.albw_pool,\"a\"", "    .p2align 2", "    .globl %s" % sym, "%s:" % sym]
                 if addr % 4 == 0:
                     lines += ["    " + word(addr, rd(addr)), "    .long 0x%08X" % rd(addr + 4)]
@@ -349,6 +437,7 @@ def main():
             if r:  # Ghidra name for a data location
                 out += ["    .globl %s" % sym, "    .set %s, %s" % (sym, r)]
             elif TEXT <= addr < text_end:  # literal-pool word in the code section
+                addr = code_addr(addr)
                 w = word(addr, rd(addr))
                 o = addr - TEXT
                 e = code.find(b"\0", o, o + 256)
@@ -385,6 +474,15 @@ def main():
         out += ["    .globl %s_count" % name, "%s_count:" % name, "    .long %d" % len(lst)]
     print("startup tables: %d static constructors, %d initialisers" % (len(ctors), len(inits)))
 
+    if missing:
+        with open(os.path.join(os.path.dirname(a.out), "missing_functions.txt"), "w") as fh:
+            fh.write("# game functions without a decompiled source, referenced from .rodata (-> albw_missing_fn)\n")
+            for w, at in sorted(missing.items()):
+                fh.write("%08X  referenced at %s\n" % (w, " ".join("%08X" % x for x in at)))
+        print("functions without source referenced from .rodata (tripwire albw_missing_fn): %s"
+              % " ".join("%08X" % w for w in sorted(missing)))
+    if COFF:
+        out = coff_asm(out)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with open(a.out, "w") as fh:
         fh.write("\n".join(out) + "\n")

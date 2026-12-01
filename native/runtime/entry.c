@@ -3,12 +3,22 @@
  * with the platform layer brought up first. SDK functions in this chain are replaced natively
  * (native/sdk/); everything else is the decompiled game code. */
 #define _GNU_SOURCE
+#ifdef ALBW_NATIVE_PE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <direct.h>
+#include <sys/stat.h>
+#ifndef S_ISDIR
+#define S_ISDIR(mode) (((mode) & _S_IFMT) == _S_IFDIR)
+#endif
+#else
 #include <dlfcn.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include "../platform/platform.h"
 #include "runtime.h"
 #ifdef ALBW_ANDROID
@@ -40,7 +50,13 @@ const char *albw_exe_path(void) {
     if (!path[0]) {
         const char *env = getenv("ALBW_EXE");
         if (env && *env) snprintf(path, sizeof path, "%s", env);
-#ifdef ALBW_ANDROID
+#ifdef ALBW_NATIVE_PE
+        else {
+            DWORD n = GetModuleFileNameA(NULL, path, (DWORD)sizeof path);
+            path[n < sizeof path ? n : sizeof path - 1] = 0;
+            for (char *p = path; *p; p++) if (*p == '\\') *p = '/';
+        }
+#elif defined(ALBW_ANDROID)
         /* the game is libmain.so (extracted to the app's library folder: the manifest's
          * extractNativeLibs), not /proc/self/exe (app_process) */
         else {
@@ -57,6 +73,22 @@ const char *albw_exe_path(void) {
     return path;
 }
 
+static int albw_mkdir(const char *path) {
+#ifdef ALBW_NATIVE_PE
+    return _mkdir(path);
+#else
+    return mkdir(path, 0755);
+#endif
+}
+
+static void albw_setenv(const char *name, const char *value) {
+#ifdef ALBW_NATIVE_PE
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
 /* Portable mode (GitHub issue 6): keep saves, save states, settings, screenshots and logs in one
  * folder instead of ~/.local/share, ~/.config and ~/.local/state. The folder is
  *   ALBW_DATA_DIR=<folder>, or
@@ -64,9 +96,35 @@ const char *albw_exe_path(void) {
  * Every path in the port comes from XDG_DATA_HOME / XDG_CONFIG_HOME / XDG_STATE_HOME, so setting
  * those three (before anything reads them) moves everything. Runs in main, not game_main: game_main
  * is on the saved stack of every save state and must not change. */
+/* A folder prepared by the launcher (tools/launcher.py): game/ (extracted game data, native/sdk/fs.c),
+ * saves/ and config/ next to the program. In-game saves go to saves/, save states and texture packs
+ * to saves/data, settings to config/, logs and the crash log to config/state. Returns 1 when used. */
+static int albw_prepared_dirs(void) {
+    char dir[4096], f[4300];
+    snprintf(dir, sizeof dir, "%s", albw_exe_path());
+    char *slash = strrchr(dir, '/');
+    if (!slash) return 0;
+    *slash = 0;
+    struct stat st;
+    snprintf(f, sizeof f, "%s/game/romfs.bin", dir);
+    if (stat(f, &st) != 0) return 0;
+    static char saves[4300], data[4400], cfg[4300], state[4400];
+    snprintf(saves, sizeof saves, "%s/saves", dir);
+    snprintf(data, sizeof data, "%s/data", saves);
+    snprintf(cfg, sizeof cfg, "%s/config", dir);
+    snprintf(state, sizeof state, "%s/state", cfg);
+    albw_mkdir(saves); albw_mkdir(data); albw_mkdir(cfg); albw_mkdir(state);
+    if (!getenv("ALBW_SAVE_DIR")) albw_setenv("ALBW_SAVE_DIR", saves);
+    albw_setenv("XDG_DATA_HOME", data);
+    albw_setenv("XDG_CONFIG_HOME", cfg);
+    albw_setenv("XDG_STATE_HOME", state);
+    return 1;
+}
+
 static void albw_portable_dirs(void) {
     char base[4096] = "";
     const char *env = getenv("ALBW_DATA_DIR");
+    if (!(env && *env) && albw_prepared_dirs()) return;
     if (env && *env) {
         snprintf(base, sizeof base, "%s", env);
     } else {
@@ -83,18 +141,18 @@ static void albw_portable_dirs(void) {
     }
     char d[4200];
     const char *sub[3][2] = {{"XDG_DATA_HOME", "share"}, {"XDG_CONFIG_HOME", "config"}, {"XDG_STATE_HOME", "state"}};
-    mkdir(base, 0755);
+    albw_mkdir(base);
     for (int i = 0; i < 3; i++) {
         snprintf(d, sizeof d, "%s/%s", base, sub[i][1]);
-        mkdir(d, 0755);
-        setenv(sub[i][0], d, 1);
+        albw_mkdir(d);
+        albw_setenv(sub[i][0], d);
     }
     /* the save folder is not an XDG path in fs.c ($HOME/.local/share/albw-port/save): name it here, or the
      * saves stay outside the folder (an explicit ALBW_SAVE_DIR still wins) */
     if (!getenv("ALBW_SAVE_DIR")) {
         static char sd[4300];
         snprintf(sd, sizeof sd, "%s/share/albw-port/save", base);
-        setenv("ALBW_SAVE_DIR", sd, 1);
+        albw_setenv("ALBW_SAVE_DIR", sd);
         struct stat sst;
         const char *home = getenv("HOME");
         char old[4300], oldsave[4400];
@@ -160,8 +218,12 @@ static int game_main(void *p) {
     int verbose = getenv("ALBW_TRACE_CTORS") != NULL;
     for (uint32_t i = 0; i < albw_ctors_count; i++) {
         if (verbose || (i & 63) == 0) {
+#ifdef ALBW_NATIVE_PE
+            const char *name = "?";  /* PE symbol lookup is supplied by the Windows crash reporter later. */
+#else
             Dl_info di;
             const char *name = dladdr((void *)albw_ctors[i], &di) && di.dli_sname ? di.dli_sname : "?";
+#endif
             fprintf(stderr, "ctor %u/%u %s\n", i, albw_ctors_count, name);
         }
         albw_ctors[i]();

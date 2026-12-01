@@ -26,7 +26,9 @@
  * it), when the state records changed layout (os / gfx / fs / renderer structs: their own checks),
  * or across 32 / 64 bit. */
 #define _GNU_SOURCE
+#ifndef ALBW_NATIVE_PE
 #include <elf.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,7 +40,7 @@
 
 #define TAG(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 
-#if UINTPTR_MAX == 0xFFFFFFFFu
+#if UINTPTR_MAX == 0xFFFFFFFFu && !defined(ALBW_NATIVE_PE)
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
 typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized; } Sym;
@@ -871,7 +873,7 @@ out:
     return rc;
 }
 
-#else   /* 64-bit: states stay tied to their build */
+#else   /* 64-bit and the Windows PE build: states stay tied to their build */
 void ss_convert_write_trailer(SsBuf *b, const SsLayout *lay, const SsRangeInfo *r, int nr) { (void)b; (void)lay; (void)r; (void)nr; }
 int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur, char *why, size_t wl) {
     (void)st; (void)lay; (void)cur; (void)ncur;

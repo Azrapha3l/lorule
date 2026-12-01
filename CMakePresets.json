@@ -1,0 +1,32 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-i686",
+      "displayName": "Windows: standalone PE (i686, LLVM-MinGW)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+      "cacheVariables": { "ALBW_TARGET": "windows" }
+    },
+    {
+      "name": "linux-x86",
+      "displayName": "Linux: ELF (i386), as ./build.sh",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+      "cacheVariables": { "ALBW_TARGET": "linux" }
+    },
+    {
+      "name": "linux-cross-windows",
+      "displayName": "Linux host: cross-build the Windows PE (LLVM-MinGW on PATH)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+      "cacheVariables": { "ALBW_TARGET": "windows", "ALBW_LLVM_MINGW": "", "ALBW_FETCH_TOOLCHAIN": "OFF" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-i686", "configurePreset": "windows-i686" },
+    { "name": "linux-x86", "configurePreset": "linux-x86" },
+    { "name": "linux-cross-windows", "configurePreset": "linux-cross-windows" }
+  ]
+}

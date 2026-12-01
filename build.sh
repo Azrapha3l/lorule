@@ -9,7 +9,7 @@
 # distrobox container (Arch, created once as "albw-build"; distrobox + podman come with SteamOS 3.5+)
 # and packs the result as build/ALBW-native-x86_64.AppImage, which runs on SteamOS itself.
 #
-# You need your own decrypted European ROM dump. Nothing from it is stored in this repository;
+# You need your own decrypted, supported European or USA ROM dump. Nothing from it is stored here;
 # the build reads the game code from it and keeps the result in build/ only.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -163,14 +163,17 @@ fi
 
 # ---------------------------------------------------------------- 3. game code from your ROM
 say "reading the game code from your ROM"
-python3 tools/extract_code.py "$ROM" -o build/rom/eu_code.bin
+python3 tools/extract_code.py "$ROM" --region-out build/rom/region
+CODE_REGION=$(cat build/rom/region)
+CODE_BIN="build/rom/${CODE_REGION}_code.bin"
+say "detected ${CODE_REGION^^} release"
 mkdir -p "$CFG"
 printf '%s\n' "$ROM_SAVE" > "$CFG/rom_path"
 
 # ---------------------------------------------------------------- 4. compile + link
 say "compiling the decompiled game code ($JOBS jobs; the first build takes a while)"
-ALBW_CODE_BIN=build/rom/eu_code.bin python3 tools/build_decomp.py --snapshot decomp --jobs "$JOBS"
+ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" python3 tools/build_decomp.py --snapshot decomp --jobs "$JOBS"
 say "linking"
-ALBW_FCONV_INTERIM=0 ALBW_CODE_BIN=build/rom/eu_code.bin tools/link.sh
+ALBW_FCONV_INTERIM=0 ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" tools/link.sh
 
 say "done. Start the game with ./run.sh"

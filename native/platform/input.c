@@ -11,6 +11,9 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#ifndef ALBW_ST_MTIM
+#define ALBW_ST_MTIM(st) ((st).st_mtim)
+#endif
 
 #define CPAD_MAX 156
 #define MAX_PADS 16
@@ -681,7 +684,7 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
         struct stat st;
         pthread_mutex_lock(&in_mu);
         int changed = in_path_loaded[0] && !stat(in_path_loaded, &st) &&
-                      (st.st_mtim.tv_sec != in_mtime_loaded.tv_sec || st.st_mtim.tv_nsec != in_mtime_loaded.tv_nsec);
+                      (ALBW_ST_MTIM(st).tv_sec != in_mtime_loaded.tv_sec || ALBW_ST_MTIM(st).tv_nsec != in_mtime_loaded.tv_nsec);
         if (changed) fprintf(stderr, "input: %s changed, reloading\n", in_path_loaded);
         pthread_mutex_unlock(&in_mu);
         if (changed) input_reload();
@@ -925,7 +928,7 @@ int input_load(const char *path) {
         in_cfg_ready = 1;
         snprintf(in_path_loaded, sizeof in_path_loaded, "%s", path);
         struct stat st;
-        in_mtime_loaded = stat(path, &st) ? (struct timespec){0, 0} : st.st_mtim;
+        in_mtime_loaded = stat(path, &st) ? (struct timespec){0, 0} : ALBW_ST_MTIM(st);
         in_apply_config();
         if (r == 0) fprintf(stderr, "input: config %s\n", path);
         else if (r == 1) fprintf(stderr, "input: no %s, using the default mapping\n", path);
@@ -1011,7 +1014,7 @@ int input_save(const char *path) {
     }
     /* our own write: do not count it as an outside edit */
     struct stat st;
-    if (!strcmp(path, in_path_loaded) && !stat(path, &st)) in_mtime_loaded = st.st_mtim;
+    if (!strcmp(path, in_path_loaded) && !stat(path, &st)) in_mtime_loaded = ALBW_ST_MTIM(st);
     pthread_mutex_unlock(&in_mu);
     return 0;
 }

@@ -21,13 +21,18 @@
  * Calling convention: callers are decompiled 32-bit ARM code, compiled cdecl. Every size argument
  * is the original 32-bit register value (uint32_t), every address argument a real pointer. */
 #define _GNU_SOURCE
-#include <execinfo.h>
 #include <stdio.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef ALBW_NATIVE_PE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <execinfo.h>
 #include <sys/mman.h>
+#endif
 #include "../runtime/runtime.h"
 #include "../include/gptr.h"
 
@@ -120,11 +125,20 @@ static int32_t region_resize(Region *r, uint32_t size) {
         r->base = p;
     }
     if (size > r->committed) {
+#ifdef ALBW_NATIVE_PE
+        if (VirtualAlloc(r->base + r->committed, size - r->committed, MEM_COMMIT, PAGE_READWRITE) != r->base + r->committed)
+            return RESULT_OUT_OF_MEMORY;
+#else
         if (mprotect(r->base + r->committed, size - r->committed, PROT_READ | PROT_WRITE) != 0)
             return RESULT_OUT_OF_MEMORY;
+#endif
     } else if (size < r->committed) {
+#ifdef ALBW_NATIVE_PE
+        if (!VirtualFree(r->base + size, r->committed - size, MEM_DECOMMIT)) return RESULT_OUT_OF_MEMORY;
+#else
         madvise(r->base + size, r->committed - size, MADV_DONTNEED); /* freed pages come back zeroed */
         mprotect(r->base + size, r->committed - size, PROT_NONE);
+#endif
     }
     r->committed = size;
     return RESULT_SUCCESS;
@@ -331,7 +345,9 @@ static const char *null_string(const char *what, void *caller) {
     if (n < 8) {
         n++;
         fprintf(stderr, "albw: warning: %s of a NULL string (called from %p); please report this log\n", what, caller);
+#ifndef ALBW_NATIVE_PE
         backtrace_symbols_fd(&caller, 1, 2);
+#endif
     }
     return "";
 }

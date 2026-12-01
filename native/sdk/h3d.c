@@ -1882,6 +1882,16 @@ void func_00170558(uint32_t elem, uint32_t *ctx, uint32_t x, uint32_t y) {
         static long last = -1;
         static uint32_t last_model;
         uint32_t model = G32(elem, 0x8C), res = G32(G32(elem, 0x90), 0x2C), np = G32(res, 0x84);
+        if (want && want[0] == '?' && np) {   /* ALBW_SKEL_DUMP=?: list the model names drawn (once each) */
+            static uint32_t seen[512];
+            static int nseen;
+            int k = 0;
+            while (k < nseen && seen[k] != np) k++;
+            if (k == nseen && nseen < 512) {
+                seen[nseen++] = np;
+                fprintf(stderr, "skel: model '%s' skinned %u bones %u\n", (const char *)GA(np), G8(model, 0x16B), G32(res, 0x74));
+            }
+        }
         if (want && np && !strcmp((const char *)GA(np), want) && g_plat_frames % 60 == 0 &&
             (g_plat_frames != last || model != last_model)) {
             last = g_plat_frames; last_model = model;

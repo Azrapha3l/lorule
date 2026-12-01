@@ -23,7 +23,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef ALBW_NATIVE_PE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
 #include "runtime.h"
 
 #ifndef MAP_FIXED_NOREPLACE
@@ -39,20 +44,43 @@ static const struct { uintptr_t base; size_t size; } AREA[PMEM_COUNT] = {
 static uint8_t *g_base[PMEM_COUNT];
 static int g_fixed = -1;
 
+/* The game depends on stable 32-bit addresses for save states. Windows reserves these ranges with
+ * VirtualAlloc and commits them as they become writable; Linux keeps the mmap/mprotect path. */
+static void *pmem_reserve_at(void *want, size_t size) {
+#ifdef ALBW_NATIVE_PE
+    return VirtualAlloc(want, size, MEM_RESERVE, PAGE_NOACCESS);
+#else
+    void *p = mmap(want, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
+                   -1, 0);
+    if (p == MAP_FAILED) return NULL;
+    if (p != want) { munmap(p, size); return NULL; }
+    return p;
+#endif
+}
+
+static void pmem_commit_rw(void *p, size_t size) {
+#ifdef ALBW_NATIVE_PE
+    if (VirtualAlloc(p, size, MEM_COMMIT, PAGE_READWRITE) != p)
+#else
+    if (mprotect(p, size, PROT_READ | PROT_WRITE) != 0)
+#endif
+        runtime_fatal("pmem: commit failed at %p (+%#zx)", p, size);
+}
+
 void pmem_init(void) {
     if (g_fixed >= 0) return;
     g_fixed = !getenv("ALBW_PMEM_OFF");
     for (int i = 0; i < PMEM_COUNT; i++) {
-        void *p = MAP_FAILED;
-        if (g_fixed)
-            p = mmap((void *)AREA[i].base, AREA[i].size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
-                     -1, 0);
-        if (p != MAP_FAILED && p != (void *)AREA[i].base) { munmap(p, AREA[i].size); p = MAP_FAILED; }
-        if (p == MAP_FAILED) {
+        void *p = g_fixed ? pmem_reserve_at((void *)AREA[i].base, AREA[i].size) : NULL;
+        if (!p) {
             if (g_fixed) fprintf(stderr, "pmem: cannot reserve %#lx (+%#zx): save states will not survive a restart\n",
                                  (unsigned long)AREA[i].base, AREA[i].size);
             g_fixed = 0;
+#ifdef ALBW_NATIVE_PE
+            p = albw_low_map(AREA[i].size, 0, 0);
+#else
             p = albw_low_map(AREA[i].size, PROT_NONE, MAP_NORESERVE);
+#endif
             if (!p) runtime_fatal("pmem: cannot map %#zx bytes", AREA[i].size);
         }
         g_base[i] = p;
@@ -87,7 +115,8 @@ void *pmem_stack_slot(int slot, void **lo, void **data) {
     pmem_init();
     size_t size;
     uint8_t *m = slot >= 0 ? slot_lo(slot, &size) : NULL;
-    if (!m || mprotect(m, size, PROT_READ | PROT_WRITE)) return NULL;
+    if (!m) return NULL;
+    pmem_commit_rw(m, size);
     if (data) *data = m;
     if (lo) *lo = m + PMEM_SLOT_DATA;
     return m + size;
@@ -107,8 +136,7 @@ static void commit_to(uint32_t end) {
     if (end <= HDR->committed) return;
     uint32_t c = (end + 0xFFFFFu) & ~0xFFFFFu;   /* 1 MiB steps */
     if (c > AREA[PMEM_ARENA].size) runtime_fatal("pmem: arena full (%u bytes)", c);
-    if (mprotect(g_base[PMEM_ARENA] + HDR->committed, c - HDR->committed, PROT_READ | PROT_WRITE))
-        runtime_fatal("pmem: arena commit failed");
+    pmem_commit_rw(g_base[PMEM_ARENA] + HDR->committed, c - HDR->committed);
     HDR->committed = c;
 }
 
@@ -117,7 +145,7 @@ static void arena_init_locked(void) {
     if (g_arena_ready) return;
     g_arena_ready = 1;
     pmem_init();
-    if (mprotect(g_base[PMEM_ARENA], 0x100000, PROT_READ | PROT_WRITE)) runtime_fatal("pmem: arena commit failed");
+    pmem_commit_rw(g_base[PMEM_ARENA], 0x100000);
     if (HDR->magic == ARENA_MAGIC) return;
     HDR->magic = ARENA_MAGIC;
     HDR->committed = 0x100000;

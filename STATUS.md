@@ -1,5 +1,229 @@
 # Where the port stands
 
+## Lorule fork: native Windows PE + USA ROM (2026-11-30, uncommitted)
+
+**Launcher done (2026-12-01):** `ALBW Launcher.cmd` / `python tools/launcher.py` (window: pick the
+.3ds + game folder, Prepare, Play; `--cli ROM --out DIR` headless; `tools/prepare_game.py` = --cli).
+Prepare: toolchain + SDL3/zlib (win_deps) -> verify + extract to <folder>/game -> build the game code
+(build_decomp; the recompiler will replace this step) -> link <folder>/albw.exe (intermediates in
+build/launcher-work) -> saves/, config/. Verified: fresh build/ALBW prepared in ~90 s (cached objects),
+the exe boots from it with no ROM path, writes settings to config/albw-port and saves to saves/.
+albw.exe uses this layout whenever game/romfs.bin is next to it (entry.c albw_prepared_dirs).
+Open: program cache reported "file not writable" on the first run; launcher needs Python on the PC
+(packaging into a standalone exe later); the launcher window itself was only smoke-tested.
+
+**Animation freeze: localized further + recompiler phase 2 in use (2026-12-01).** tools/recomp/swap.py
+swaps recompiled functions (whole call trees, bridges to native C by prototype, pool pointers
+remapped to the 0x30000000 data copy) into the current build: `python tools/recomp/swap.py ADDR..`
+then `link_pe.py --extra build/recomp/swap/swap.o` (ALBW_DROP_NATIVE=<file.c> drops a native
+replacement). Works: the game boots and runs with swapped code. Findings on the Triforce
+(ALBW_SKEL_HASH / ALBW_SKEL_WATCH(_WORLD/_POSE) in native/robust/func_00168E9C.c, PE only): the
+layer frame DOES advance (rate 1 from ~frame 430); the per-frame model calc func_004CEAF0 (native)
+runs every frame (ALBW_MODEL_CALC_TRACE) and reaches the world pass 00676BF4 -> 006772EC, which
+only recomputes dirty bones; skeleton S = model+0x24: S+0x0C (local transforms, 8 x 0x40) and S+0x14
+(world matrices) NEVER change after setup (S+0x28 is a pointer back into the model, not a pose).
+Recompiled (exact ARM) 00168E9C apply + 006905DC/0069077C evaluators + 006772EC + 00676BF4 +
+002CD4E0 change nothing: the evaluator does not update the local transforms even as exact ARM, so
+its inputs (bind entry from BIND(self, idx), animation resource) or their setup are the suspects.
+Next step chosen: continue the recompiler towards a full recompiled boot (only the SDK layer native),
+which removes the mixed native / Ghidra / decomp boundary where this bug lives.
+
+**Phase 3, full recompiled boot (2026-11-30, in progress).** Build loop:
+`python tools/recomp/build_game.py` then `python tools/link_pe.py --jobs 24 --recomp build/recomp/game
+--out build/rc/albw.exe --work build/rc-work` (LLVM-MinGW bin on PATH), run from `build/rc` (has `game/`).
+25832 functions translated, 65 failed, 467 native kept (SDK/audio/render/platform/runtime). Boot now passes
+the 1230 static constructors, enters game main and `nngxInitialize`.
+- The .code image (0x00100000..0x007B0000) cannot be at its 3DS address on 32-bit Windows: system files are
+  mapped there at process creation (even a suspended child: VirtualAllocEx error 487). So
+  `native/runtime/pe_gamedata.c` copies it to a VirtualAlloc'd block (`rt_low_base`); recompiled loads and
+  stores go through `RT_PTR` in `tools/recomp/recomp_rt.h`, and bridges into native code turn pointer
+  arguments into host addresses (`RT_HOST`, pointer params from the native C prototype, `ptr_params` in
+  build_game.py). Natives that receive image pointers inside structs are not handled yet.
+- Exe is rebased to 0x10000000 in recomp mode; the image is embedded via `codeimage.s` (`.incbin`).
+- Fixed since (2026-11-30, session 2), each a boot blocker:
+  - rt_jump accepts host function pointers (falls back to rt_call_indirect).
+  - Jump-table bound search: up to 16 instructions back, skipping ldm/stm/flag-free code that leaves rM alone.
+  - A guessed start inside a function no longer cuts it short (`translate_ext` extends past jump-table targets).
+  - Thumb evidence (blx targets) overrides a failed ARM attempt at a guessed start (memcmp 00100858).
+  - Every `&func_X` the translator emits (pool words, adr) is a translation seed (empty Thumb ctors).
+  - VFP extension ops (vcmp etc.): bit 7 is an opcode bit, not a register bit (was "d16-d31").
+  - svc 0x28 GetSystemTick in rt_svc (albw_os_system_tick).
+  - native/wraps.txt bodies translated as `func_X__decomp` entries (sdk/eft.c wrappers).
+  - Misplaced decomp starts (usa_start_fixes) get `func_<guess>` aliases to the real entry.
+  - Bridges: natives that split a 64-bit argument into `x_lo, x_hi` get AAPCS 8-byte alignment
+    (`pair_slots`; fs:USER OpenFile/OpenArchive/Read/Write had every argument shifted).
+  - `albw_host_ptr()` (albw_pe_compat.h) for image pointers native code reads from memory (vsnprintf %s).
+  - Kernel config page 0x1FF80000 / shared page 0x1FF81000 mapped and filled in recomp builds (pe_gamedata.c).
+- **2026-11-30: the recompiled game reaches the title with the Triforce intro animating and characters
+  moving: the animation freeze is gone (it was in the native/Ghidra boundary, not the renderer).**
+  **The launcher now builds the recompiled exe** (tools/launcher.py steps: win_deps -> extract ->
+  `build_decomp.py --sources-only` (converted decomp C for entry prototypes only, ~15 s, nothing compiled)
+  -> `tools/recomp/build_game.py` -> `link_pe.py --recomp` -> folders). build_game no longer needs
+  build/nobj-pe-usa (alias declarations are found in the native sources).
+  Later fix: game-computed addresses in .rodata/.data/.bss (0x00693000..0x007AF434) went to the stale
+  copy inside the moved code image instead of the real 0x30xxxxxx copies (`rt_low_host` in recomp_rt.h,
+  `albw_host_ptr`); that stale copy sat at 0x18F71280, which game GPU code "converted" to 0x24F71280
+  (renderer crash on starting a new game). The recomp exe is now based at 0x60000000 so it never
+  overlaps the reserved 3DS FCRAM range.
+  Starting a new game now works (user-tested 2026-11-30). It crashed before two fixes: native/core/crt_thumb.c is kept
+  native (tolower read the ctype table the C-library start-up sets; that start-up is not run), and
+  pe_gamedata.c reserves 0x14000000..0x1C000000 so host pointers never fall in the 3DS FCRAM range that
+  game code converts inline to GPU physical addresses (003DF50C / 003DFAC8; renderer read 0x24F71280).
+  An unattended 100 s title/attract run no longer crashes. More fixes that got it there:
+  - Pool words / adr naming: recompiled entries are named `func_<USA addr>`; 4 relocated decomp starts
+    (gamecode.usa_start_fixes) had decomp names pointing at the wrong function (an empty ctor instead of
+    00300BE4), and link_pe renames them in gamedata.s (manifest `renames`).
+  - Tail branches set `ctx->tail`; a tail-entered function's `pop {pc}` is its return (its lr is stale),
+    while `bx rX` (ret_indirect) still jumps.
+- Earlier stop (fixed): renderer ready, first frame presented, texture pack loaded, ~183 frames.
+- **Current stop:** null read in f_00271968 (guest 00271A58: `ldr r0, [r4]` with r4 = 0). At 00271A30
+  `ldrd r0, r1, [r7]` (r7 = object + 0x3D74) then `cmp r0, r1; movge r4, #0; bge 00271A58`: the ge path
+  dereferences 0, so on hardware r0 < r1 always there. The object at r4+0x3D74 is in a different state
+  than on hardware: an earlier divergence (a native's result, or a translation bug). The member-pointer
+  table at 0074F78C (0x30227D9C) is fine. lldb works for this: `lldb -b -o run -k "memory read ..." albw.exe`
+  (build/toolchains/.../bin/lldb.exe). 23 functions still fail translation, 14 callees have no body.
+  Next: find who fills object+0x3D74, then keep going to the title and check the Triforce intro.
+
+**Animation freeze: narrowed (2026-12-01).** Every frozen animation has playback rate 0 on its
+layer (ALBW_SKEL_TRACE=<model>, native/robust/func_00168E9C.c): Triforce intro (TriForceOmoteUra:
+end 480, enabled, rate 0, frame stays 0), Link (rate 0, disabled). The animation player
+(func_00169A80 advance, func_00168E9C apply, func_0016A02C...) is **Ghidra-derived**
+(decomp/src/ghidra_fallback/...), with mangled float/FPSCR logic. Ruled out: tick rate (os.c
+268111856 = Azahar), struct-return ABI (all units now build with -fpcc-struct-return, Linux i386
+behaviour; no change). Plan: phase 2 starts by swapping the recompiled f_00169A80 tree into the
+current build (needs pool-pointer remap to the 0x30000000 data copy + bridges for the few callees).
+Thumb + v6 extras done: coverage **26166 / 26232 (99.7%)**, 21 Thumb functions; full output compiles
+(13-18 s). Codex audit vs Azahar's dyncom: one fix applied (Rn = pc with register shift reads pc+8);
+not modelled: sticky Q flag, per-op FPSCR modes / exception flags (FTZ set globally). Azahar is
+GPLv3 (this project MIT): behaviour reference only, no code copied.
+
+**Recompiler phase 1 (2026-12-01): VFP, calls, whole-.code coverage.** translate.py now also
+handles VFPv2 (vldr/vstr/vldm/vstm/vpush/vpop, vmov forms, vmrs/vmsr, arithmetic incl. the
+unfused multiply-accumulate family, vcmp(e), conversions with ARM saturation), BL / BLX-to-Thumb /
+tail calls / fall-through into the next function, svc (rt_svc hook), TLS reads (rt_tls), wider
+jump-table bounds. difftest.py tests float/double signatures (AAPCS-VFP) and whole call trees:
+**1213 / 1237 identical** (160 non-leaf, 61 float); traced mismatches are the decomp diverging
+from the ARM code (x86 float->int 0x80000000 vs ARM saturation, a /60 the ARM does as *1/60,
+bool/u8 return garbage the x86 build needs boolret adapters for, reordered faulting loads, link
+aliases). coverage.py: **26051 / 26232 functions translate (99.3%) in ~5 s**; the whole output
+(123 MB C, 261 files) **compiles in 18 s wall at -O1 on 28 threads into 27 MB of objects**
+(build/recomp/compile_all.py). Not yet: Thumb functions (called via blx; part of the 207
+untranslated callees), ~180 low-level functions (status registers, cp15, a few media / jump-table
+forms). Next: Thumb, then phase 2 (identity memory map + runtime inside the real build).
+
+**Recompiler phase 0 done (2026-12-01):** tools/recomp/translate.py (ARM integer translator: data
+processing with every shifter form and flag, multiplies, all load/store forms, LDM/STM, branches,
+returns, media extends/rev, CLZ, conditional execution, armcc switch tables) + recomp_rt.h +
+phase0.py (differential test: each translated f_<ADDR> vs the compiled decomp func_<ADDR>, same
+random args / memory, crashes caught, hangs isolated). Result on every eligible hand-matched leaf
+function (integer, <=4 args, no calls): **1341 / 1355 identical over 128 trials**, 12 mismatches,
+2 hangs. Every mismatch traced is the decomp diverging from the ARM code, not the translator:
+C undefined behaviour optimised differently (null result dereferenced in 0056AAD4/AC94/AE68/AEA0,
+shift counts >= 32 in 00523774, a load clang dropped in 00513744), or the harness lacking the code
+image (adr of a code address, 0057E1C0). Hangs: the decomp side looped first on random input
+(inconclusive). Run: `python tools/recomp/phase0.py --max 5000 --trials 128` (~1 min).
+Next (phase 1): VFP, Thumb, calls between translated functions, whole-.code coverage + compile
+time on all 26k functions.
+
+**Recompiler design written (2026-12-01):** docs/RECOMPILER_DESIGN.md (measured .code census,
+identity guest-memory mapping, Ctx calling convention, discovery, which native code stays (SDK /
+audio / runtime / render / platform) and which is dropped (the ~6000 Ghidra-fix overrides, except
+behaviour hooks), bridges, phases 0-5). Next: phase 0 spike, after the user's review of the doc.
+
+**Direction (user, 2026-11-30, latest):** 1) first task: the launcher does all the prep work
+(pick .3ds -> verify -> extract to game/ -> build albw.exe on the player's PC -> saves/ + config/);
+the exe is built by the launcher, not by the developer's CMake/make. 2) The user distrusts the
+Ghidra-derived C (~15k of 26,237 units) and wants the exe compiled from the actual ExeFS .code:
+that is static recompilation (ARM -> C at prepare time, like N64Recomp / the user's EoW recomp),
+a new subsystem (ARMv6K+VFP+Thumb translator, CPU state, indirect calls / jump tables, native
+overrides by address). Not started. **Decided: full recompiler** (translate all of the player's
+.code at prepare time; the decomp C is no longer the game code, the native layer stays as overrides). The launcher's build step is designed so it can
+switch from "compile the decomp C" to "translate .code, then compile".
+Then the title-intro animation task below.
+
+**START HERE next session (user, 2026-11-30):** the title intro does not animate: the Triforce
+should come together near the start, but the title shows its end graphic at once. Same symptom as
+the frozen skeletons (animation not advancing), and the cheapest repro: no save/input needed, it is
+on screen right after boot (capture with ALBW_SHOT=120,300,600,900 and compare frames). Codex job
+fb5261a1 was investigating the frozen animation: check its result/notes below first.
+
+Goal 2 of ROADMAP.md (standalone Windows PE, no WSL / ELF guest) on the USA release. Build:
+`cmake --preset windows-i686 -DALBW_ROM=<USA .3ds>` then `cmake --build --preset windows-i686`
+-> `build/win/albw.exe` + `SDL3.dll` (docs/BUILDING.md). Toolchain: LLVM-MinGW 20261117
+(i686, UCRT), SDL3 3.4.20, zlib 1.3.1, CMake 3.25+, Ninja, Python 3.8+.
+
+**Works (verified on this Windows 11 PC, RTX 5060):** the PE (no embedded ELF) boots with the
+USA ROM through runtime init, all 1230 static constructors, game main, GPU init, OpenGL 3.3
+renderer, WASAPI audio and language selection, and reaches the **title screen** (3D Hyrule
+backdrop, logo, "Press A" on the bottom screen; checked with `ALBW_SHOT` captures at frames
+600-2400), running for 75 s without a crash. Settings files are written (rename-over fixed).
+**Audio works** (title music, checked with `ALBW_AUDIO_WAV`: real-time, non-silent from ~5 s):
+winpthreads ignores `pthread_condattr_setclock(CLOCK_MONOTONIC)`, so every monotonic timed wait
+(audio output, sdk/os.c parking / object waits) returned at once; `albw_pe_cond_timedwait`
+converts the deadline. Vulkan: not planned (the OpenGL 3.3 renderer works; a port is many sessions).
+
+**Done in this round:**
+- COFF symbol normalization (`tools/coff_sym.py`, `build_decomp.py --arch windows`): weak externals
+  for every export, private names for the rest; C++ decomp units built as `i686-pc-windows-itanium`
+  (MinGW i386 passes `this` in ecx); SSE float model as on Linux.
+- PE link (`tools/link_pe.py`): game data at its fixed addresses via a start-up copy
+  (`gen_data.py --coff`, `native/runtime/pe_gamedata.c`), boolret / returns-this / x87 adapters,
+  -alternatename aliases, tripwire stubs from the linker's undefined list.
+- Native layer on Windows: `native/include/albw_pe_compat.h`, `native/include/pe/`,
+  `native/runtime/win_posix.c` (pread, fmemopen, mmap, backtrace, rename over existing files,
+  cdecl->stdcall GL thunks), Windows crash handler; profiler and save-state conversion off.
+- USA fixes (also apply to a Linux USA build): ROM region check follows the build region
+  (`fs.c`); literal pools of edited functions; 42 Ghidra-derived functions whose USA address was
+  guessed wrongly are found in the USA code and relocated (`gamecode.usa_start_fixes`), including
+  the 00300BE4 constructor that crashed the boot; vtable slots of the 3 USA functions with no
+  decompiled source (001B369C, 00220F20, 00221378) call `albw_missing_fn` (a named fatal error)
+  instead of a raw 3DS address. Linux ELF path: `build_decomp.py` `object_symbol` NameError fixed.
+
+**Runs from extracted data (2026-11-30).** `tools/extract_code.py --game-dir DIR` writes
+`romfs.bin` (RomFS level 3, ~699 MB) + `exefs.bin`; `native/sdk/fs.c` reads `ALBW_GAME_DIR` or
+`game/` next to the exe instead of the .3ds (ExeFS offsets via EXEFS_VIRT, save-state handle table
+unchanged). Verified: with no ROM path set, build/win/albw.exe boots from build/win/game into the
+opening scene. `tools/prepare_game.py <rom.3ds>` (extract -> link -> saves/, config/) is written
+(by Codex) but not run yet; saves/config still default to ~/.local/share and ~/.config. Launcher
+GUI and the engine package (docs/LAUNCHER_PLAN.md) not started.
+
+**Open bugs / requests (2026-11-30):**
+- **Characters stand in their rest pose in-game** (user report; confirmed): skeletal animation never
+  advances. Measured headless (`ALBW_PRESS=1500:A,2100:A,2600:A,3100:A,3600:A` reaches Link's
+  house; `ALBW_SKEL_DUMP=Link_model ALBW_SKEL_ALL=1`): all 31 bone world matrices of Link_model are
+  bit-identical from frame 4500 to 6240 (30 s of the opening scene), and the model fields
+  +0x134/+0x138/+0x154/+0x158 stay 0.5/0.5/1/1. `ALBW_SKEL_DUMP=?` lists drawn model names
+  (Link_model, BlacksmithBoy = Gulley, ...). Trace work (2026-11-30): `00169A80` is the per-frame
+  skeletal-player calc and `00168E9C` applies its layers to the model; both are linked native
+  functions (not tripwire stubs). The apply path reaches linked `006905DC` / `0069077C` animation
+  evaluators. Added PE-only `ALBW_SKEL_TRACE=Link_model` instrumentation in
+  `native/robust/func_00168E9C.c` to report the selected model's layer frame/rate. The Windows build
+  succeeds, but this runner exits after input initialization before drawing any frame, so the trace
+  and post-change skeleton dump could not be collected here. The remaining evidence needed is whether
+  `00169A80` runs for Link with a nonzero layer rate, then whether `006905DC` / `0069077C` updates the
+  model's pose; those Ghidra evaluators and a Windows-specific call/float ABI issue remain candidates.
+- **Vulkan renderer as an option** (user wants it): a second renderer next to OpenGL 3.3
+  (native/render). Large: plan it as its own goal after the launcher.
+
+**Not done / not verified:**
+- Gameplay past the title not checked (needs input: file select, in-game). Next: play test,
+  then port whichever of 001B369C / 00220F20 / 00221378 is reached (build/data/missing_functions.txt).
+- Save states on Windows (no .ssmap from the PE map yet), descriptive symbol names, profiler.
+- The Linux build was not re-run (no Linux host here); `tools/link.sh` itself is unchanged.
+- Console subsystem (a console window opens with the log); no packaging / RecompLauncher yet.
+
+**Planned layout (user's direction, like their EoW recomp "trirod"):** a launcher that only
+prepares: pick the .3ds -> verify the release -> **extract the game data from it into `game/`**
+-> build `albw.exe` from that extracted data. The exe then runs from the extracted files in
+`game/` (code.bin-derived game data linked in, romfs/exefs read from the folder); it never opens
+the .3ds itself. (Today the exe still reads the .3ds through ALBW_ROM: this is the next change.)
+Folder: `ALBW Launcher.exe`, `albw.exe` + `SDL3.dll`, `game/` (extracted code.bin, romfs/exefs the
+exe reads instead of the .3ds), `saves/` (in-game saves, save states), `config/` (settings).
+**Decided:** the launcher links on the player's PC (ships a clang/lld subset + prebuilt engine
+objects; game data is generated and linked locally). Spec: docs/LAUNCHER_PLAN.md. Not started.
+
+---
+
 Last updated 2026-11-26 (release **v0.2.19**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 

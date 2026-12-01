@@ -22,6 +22,9 @@
  * exact pointer version albw_anim_rotation (the stack Vec3's address is a native pointer).
  * Confidence: high. */
 #include "gameplay.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #pragma STDC FP_CONTRACT OFF
 
 extern uint32_t data_0070B960;
@@ -43,6 +46,25 @@ static void rescale(char *self) {
 
 int func_004CEAF0(int obj) {
     char *self = (char *)gp_ptr((uint32_t)obj);
+#ifdef ALBW_NATIVE_PE
+    {   /* ALBW_MODEL_CALC_TRACE=<model>: how often this per-frame model calc runs for that model */
+        static const char *tn = (const char *)1;
+        static unsigned calls;
+        static long last;
+        extern long g_plat_frames;
+        if (tn == (const char *)1) tn = getenv("ALBW_MODEL_CALC_TRACE");
+        char *md = tn && *tn ? FLD(self, 0x50, char *) : 0, *res = md ? FLD(md, 8, char *) : 0;
+        char *nm = res ? FLD(res, 0x84, char *) : 0;
+        if (nm && !strcmp(nm, tn)) {
+            calls++;
+            if (g_plat_frames / 60 != last) {
+                last = g_plat_frames / 60;
+                fprintf(stderr, "model-calc: frame %ld %s calls %u skinned %u mode %u\n", g_plat_frames, nm, calls,
+                        FLD(self, 0x16B, uint8_t), FLD(self, 0x24, char *) ? FLD(FLD(self, 0x24, char *), 1, uint8_t) : 255);
+            }
+        }
+    }
+#endif
     float *S = (float *)AT(self, 0xB0);
     float *W = (float *)AT(self, 0x104);
     if (VCMP_GT(FLD(self, 0x134, float), 0.0f)) {

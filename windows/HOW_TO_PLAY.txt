@@ -1,14 +1,8 @@
 A Link Between Worlds - native PC port (Windows)
 ================================================
 
-You need your own decrypted dump of the European release. No game data is included.
-The file:
-
-  0487 - Legend of Zelda, The - A Link Between Worlds (Europe) (En,Fr,De,Es,It) Decrypted.3ds
-  748,580,864 bytes, SHA-1 4d2da91fa0edef9eef07e471527461396cc3faf2
-
-The name does not matter (a renamed copy works); the contents must match. The USA and Japanese
-releases do not work.
+You need your own decrypted ROM from the same region as this Windows package. No game data is
+included. The package's "PUT YOUR 3DS FILE HERE.txt" identifies the required region.
 
 1. Unzip this folder anywhere (keep all files together).
 2. Put your .3ds file in the "roms" folder inside it (or next to ALBW.exe).

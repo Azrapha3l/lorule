@@ -138,7 +138,20 @@ static struct {
     uint64_t romfs_l3_size;
     uint64_t exefs_off;     /* absolute file offset of the ExeFS header */
     uint64_t exefs_size;
+    int exefs_fd;           /* extracted game folder: exefs.bin (offsets from EXEFS_VIRT); else -1 */
 } rom;
+
+/* Extracted game folder (the launcher's game/: tools/extract_code.py --game-dir) instead of the
+ * .3ds: romfs.bin is the RomFS level-3 image, exefs.bin the ExeFS. ExeFS offsets are kept apart
+ * from RomFS ones by this base, so the handle table (saved in save states) is unchanged. */
+#define EXEFS_VIRT (1ULL << 40)
+static int rom_fd_for(uint64_t *off) {
+    if (rom.exefs_fd >= 0 && *off >= EXEFS_VIRT) {
+        *off -= EXEFS_VIRT;
+        return rom.exefs_fd;
+    }
+    return rom.fd;
+}
 
 static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -212,8 +225,50 @@ static void selftest_pread(int fd, uint64_t base) {
 }
 
 /* Locate the RomFS level-3 image and the ExeFS inside the ROM.  Called with fs_lock held. */
+static int game_dir_open_locked(void) {
+    char dir[4096], f[4200];
+    const char *gd = getenv("ALBW_GAME_DIR");
+    if (gd && *gd) {
+        snprintf(dir, sizeof dir, "%s", gd);
+    } else {
+        /* game/ next to the executable */
+        snprintf(dir, sizeof dir, "%s", albw_exe_path());
+        char *slash = strrchr(dir, '/');
+        if (!slash) return 0;
+        snprintf(slash, sizeof dir - (size_t)(slash - dir), "/game");
+    }
+    snprintf(f, sizeof f, "%s/romfs.bin", dir);
+    int rfd = open(f, O_RDONLY | O_CLOEXEC);
+    if (rfd < 0) {
+        if (gd && *gd) ROM_FATAL(f, "fs: ALBW_GAME_DIR: cannot open %s (%s)", f, strerror(errno));
+        return 0;
+    }
+    snprintf(f, sizeof f, "%s/exefs.bin", dir);
+    int efd = open(f, O_RDONLY | O_CLOEXEC);
+    if (efd < 0) ROM_FATAL(f, "fs: game folder %s has romfs.bin but no exefs.bin", dir);
+    struct stat rs, es;
+    fstat(rfd, &rs);
+    fstat(efd, &es);
+    uint8_t l3h[4];
+    if (read_exact(rfd, l3h, 4, 0) != 0 || rd32(l3h) != 0x28)
+        ROM_FATAL(f, "fs: %s/romfs.bin is not a RomFS level-3 image (prepare the game again)", dir);
+    rom.fd = rfd;
+    rom.romfs_l3_off = 0;
+    rom.romfs_l3_size = (uint64_t)rs.st_size;
+    rom.exefs_fd = efd;
+    rom.exefs_off = EXEFS_VIRT;
+    rom.exefs_size = (uint64_t)es.st_size;
+    rom.ready = 1;
+    fs_log("fs: game data from the extracted folder %s (RomFS %llu MiB)", dir,
+           (unsigned long long)(rs.st_size >> 20));
+    return 1;
+}
+
 static void rom_open_locked(void) {
     if (rom.ready)
+        return;
+    rom.exefs_fd = -1;
+    if (game_dir_open_locked())
         return;
     const char *path = getenv("ALBW_ROM");
     static char cfg_path[4096];
@@ -252,13 +307,23 @@ static void rom_open_locked(void) {
     if (read_exact(fd, n, sizeof n, ncch) != 0 || memcmp(n + 0x100, "NCCH", 4) != 0)
         ROM_FATAL(path, "fs: ROM '%s': no NCCH header at 0x%llx", path, (unsigned long long)ncch);
 
-    /* product code (NCCH +0x150): the game code is built from the European release (CTR-P-BZLP) */
+    /* product code (NCCH +0x150): the ROM must be the release the game code was built from
+     * (tools/extract_code.py region: European CTR-P-BZLP, or American CTR-P-BZLE with
+     * ALBW_GAME_REGION_USA): the romfs layouts and file contents differ between releases */
+#ifdef ALBW_GAME_REGION_USA
+    const char want = 'E', *want_name = "American", *want_code = "CTR-P-BZLE";
+#else
+    const char want = 'P', *want_name = "European", *want_code = "CTR-P-BZLP";
+#endif
     if (!memcmp(n + 0x150, "CTR-", 4)) {
         if (memcmp(n + 0x150, "CTR-P-BZL", 9))
-            ROM_FATAL(path, "fs: '%s' is another game (%.10s): the European A Link Between Worlds (CTR-P-BZLP) is needed", path, (const char *)n + 0x150);
-        if (n[0x159] == 'E' || n[0x159] == 'J')
-            ROM_FATAL(path, "fs: '%s' is the %s release (%.10s): only the European one (CTR-P-BZLP) works", path,
-                      n[0x159] == 'E' ? "American" : "Japanese", (const char *)n + 0x150);
+            ROM_FATAL(path, "fs: '%s' is another game (%.10s): the %s A Link Between Worlds (%s) is needed", path,
+                      (const char *)n + 0x150, want_name, want_code);
+        if (n[0x159] != want)
+            ROM_FATAL(path, "fs: '%s' is the %s release (%.10s): this build was made from the %s game code (%s); "
+                      "build again from that ROM", path,
+                      n[0x159] == 'E' ? "American" : n[0x159] == 'J' ? "Japanese" : n[0x159] == 'P' ? "European" : "other",
+                      (const char *)n + 0x150, want_name, want_code);
     }
 
     rom.exefs_off = ncch + (uint64_t)rd32(n + 0x1A0) * 0x200;
@@ -309,7 +374,9 @@ static void rom_open_locked(void) {
 /* Find an ExeFS section by name ("icon", "banner", "logo", ".code").  fs_lock held. */
 static int rom_exefs_find_locked(const char *name, uint64_t *off, uint64_t *size) {
     uint8_t h[0x200];
-    if (rom.exefs_size == 0 || read_exact(rom.fd, h, sizeof h, rom.exefs_off) != 0)
+    uint64_t hoff = rom.exefs_off;
+    int hfd = rom_fd_for(&hoff);
+    if (rom.exefs_size == 0 || read_exact(hfd, h, sizeof h, hoff) != 0)
         return -1;
     for (int i = 0; i < 10; i++) {
         const uint8_t *e = h + i * 16;
@@ -1114,8 +1181,8 @@ int32_t func_003C9A84(const uint32_t *handle, uint32_t *out_read, uint32_t offse
     int fd = -1;
     uint64_t base = 0, lim = 0;
     if (kind == H_ROM) {
-        fd = rom.fd;
         base = handles[i].base;
+        fd = rom_fd_for(&base);
         lim = handles[i].size;
     } else if (kind == H_HOST) {
         fd = handles[i].fd;

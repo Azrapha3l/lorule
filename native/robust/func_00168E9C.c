@@ -36,6 +36,12 @@
  * Confidence: high for control flow and offsets; medium for field names. Callees 006905DC,
  * 0069077C and 00567588 are themselves Ghidra functions with class-A defects (unmodelled s-regs). */
 #include "robust.h"
+#ifdef ALBW_NATIVE_PE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+extern long g_plat_frames;
+#endif
 
 void func_0069077C(void *anim, void *ctx24, void *ctx34, void *entry, float *pair, float weight);
 void func_006905DC(void *anim, void *ctx24, void *entry, void *pair);
@@ -64,7 +70,129 @@ static void fade_slot(char *self, char *model, char *slot, float weight) {
         func_006905DC(anim, FLD(model, 0x24, void *), entry, pair);
 }
 
+#ifdef ALBW_NATIVE_PE
+/* ALBW_SKEL_WATCH=<model>: hardware write-watchpoint (DR0, this thread) on the first layer's rate
+ * (+0x10) of that model's player; every write logs the writing instruction (look it up in the
+ * map) and the value written. Debug aid for the frozen-animation hunt. */
+#include <windows.h>
+static volatile uint32_t g_watch[4];
+static volatile int g_nwatch;
+static LONG WINAPI skel_watch_veh(EXCEPTION_POINTERS *ep) {
+    DWORD d6 = ep->ContextRecord->Dr6;
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(d6 & 0xF))
+        return EXCEPTION_CONTINUE_SEARCH;
+    uint32_t *sp = (uint32_t *)(uintptr_t)ep->ContextRecord->Esp;
+    for (int k = 0; k < 4; k++)
+        if (d6 & (1u << k))
+            fprintf(stderr, "skel-watch: write %08lx -> %g (bits %08x) eip %08lx stack %08x %08x %08x %08x\n",
+                    (unsigned long)g_watch[k], *(volatile float *)(uintptr_t)g_watch[k],
+                    *(volatile uint32_t *)(uintptr_t)g_watch[k], ep->ContextRecord->Eip, sp[0], sp[1], sp[2], sp[3]);
+    ep->ContextRecord->Dr6 = 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void skel_watch_set(uint32_t addr) {
+    static int veh;
+    for (int k = 0; k < g_nwatch; k++) if (g_watch[k] == addr) return;
+    if (g_nwatch >= 4) return;
+    if (!veh) { veh = 1; AddVectoredExceptionHandler(1, skel_watch_veh); }
+    g_watch[g_nwatch++] = addr;
+    CONTEXT c;
+    memset(&c, 0, sizeof c);
+    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    HANDLE t = GetCurrentThread();
+    GetThreadContext(t, &c);
+    DWORD *dr[4] = {&c.Dr0, &c.Dr1, &c.Dr2, &c.Dr3};
+    c.Dr7 = 0;
+    for (int k = 0; k < g_nwatch; k++) {
+        *dr[k] = g_watch[k];
+        /* Lk, 4 bytes, write (01) or read/write (11) with ALBW_SKEL_WATCH_RW */
+        c.Dr7 |= (1u << (2 * k)) | ((getenv("ALBW_SKEL_WATCH_RW") ? 3u : 1u) << (16 + 4 * k)) | (3u << (18 + 4 * k));
+    }
+    SetThreadContext(t, &c);
+    fprintf(stderr, "skel-watch: watching %08x (rate now %g)\n", addr, *(volatile float *)(uintptr_t)addr);
+}
+#endif
+
 void func_00168E9C(char *self, char *model, int force) {
+#ifdef ALBW_NATIVE_PE
+    {   /* ALBW_SKEL_HASH=<model>: every 60 frames, a hash of each buffer the skeleton object
+         * (model+0x24) points to: which ones change while the animation plays */
+        static const char *hname = (const char *)1;
+        static long last;
+        if (hname == (const char *)1) hname = getenv("ALBW_SKEL_HASH");
+        if (hname && *hname && model && g_plat_frames % 60 == 0 && g_plat_frames != last) {
+            char *md = FLD(model, 0x50, char *), *res = md ? FLD(md, 8, char *) : 0, *nm = res ? FLD(res, 0x84, char *) : 0;
+            char *skel = FLD(model, 0x24, char *);
+            if (nm && skel && !strcmp(nm, hname)) {
+                last = g_plat_frames;
+                fprintf(stderr, "skel-hash: frame %ld model %p slot-frame %g |", g_plat_frames, (void *)model,
+                        FLD(self, 0x0C, int32_t) > 0 ? FLD(FLD(self, 0x14, char *), 8, float) : -1.0f);
+                for (int k = 0; k < 16; k++) {
+                    uint32_t p = FLD(skel, 4 * k, uint32_t), h = 2166136261u;
+                    if (p >= 0x01000000u && p < 0x60000000u && !IsBadReadPtr((void *)(uintptr_t)p, 0x180))
+                        for (int i = 0; i < 0x180; i++) h = (h ^ ((uint8_t *)(uintptr_t)p)[i]) * 16777619u;
+                    else
+                        h = 0;
+                    fprintf(stderr, " +%02X:%08x", 4 * k, h);
+                }
+                fputc('\n', stderr);
+            }
+        }
+    }
+    {   /* ALBW_SKEL_WATCH */
+        static const char *wname = (const char *)1;
+        if (wname == (const char *)1) wname = getenv("ALBW_SKEL_WATCH");
+        if (wname && *wname && model && FLD(self, 0x0C, int32_t) > 0) {
+            char *md = FLD(model, 0x50, char *), *res = md ? FLD(md, 8, char *) : 0, *nm = res ? FLD(res, 0x84, char *) : 0;
+            uint32_t a = (uint32_t)(uintptr_t)(FLD(self, 0x14, char *) + 0x10);
+            if (nm && !strcmp(nm, wname)) {
+                char *skel = FLD(model, 0x24, char *), *world = skel ? FLD(skel, 0x14, char *) : 0;
+                if (getenv("ALBW_SKEL_WATCH_POSE") && skel) {   /* the evaluated pose buffer (+0x28) and the local transforms (+0x0C) */
+                    skel_watch_set((uint32_t)(uintptr_t)(FLD(skel, 0x28, char *) + 0x10));
+                    skel_watch_set((uint32_t)(uintptr_t)(FLD(skel, 0x0C, char *) + 0x50));
+                } else if (getenv("ALBW_SKEL_WATCH_WORLD") && world) {   /* bone 0 / 1 / 2 translations instead of the rate */
+                    skel_watch_set((uint32_t)(uintptr_t)(world + 0x0C));
+                    skel_watch_set((uint32_t)(uintptr_t)(world + 0x3C));
+                    skel_watch_set((uint32_t)(uintptr_t)(world + 0x6C));
+                    skel_watch_set((uint32_t)(uintptr_t)(FLD(skel, 0x28, char *) + 0x0C));   /* + the local pose */
+                } else {
+                    skel_watch_set(a);
+                }
+            }
+        }
+    }
+    /* Optional PE-only probe: identify the slot controller attached to a named model and
+     * report the actual skeletal player frame/rate as it is updated. */
+    static const char *trace_name;
+    static int trace_initialized;
+    static unsigned trace_calls;
+    if (!trace_initialized) {
+        trace_name = getenv("ALBW_SKEL_TRACE");
+        trace_initialized = 1;
+    }
+    if (trace_name && *trace_name && model) {
+        char *model_data = FLD(model, 0x50, char *);
+        char *resource = model_data ? FLD(model_data, 8, char *) : 0;
+        char *name = resource ? FLD(resource, 0x84, char *) : 0;
+        if (name && strcmp(name, trace_name) == 0 && (++trace_calls == 1 || trace_calls % 60 == 0)) {
+            int32_t count = FLD(self, 0x0C, int32_t);
+            char *slot = count > 0 ? FLD(self, 0x14, char *) : 0;
+            if (slot) {
+                char *layer = slot;
+                char *holder = FLD(layer, 4, char *);
+                char *anim = holder ? FLD(holder, 0, char *) : 0;
+                fprintf(stderr, "skel-trace: frame=%ld model=%p slots=%d anim=%p kind=%u layer-frame=%g rate=%g end=%g loops=%u disabled=%d blend=%g calls=%u\n",
+                        g_plat_frames, (void *)model, count, (void *)anim,
+                        anim ? FLD(anim, 5, uint8_t) : 255,
+                        FLD(layer, 8, float), FLD(layer, 0x10, float), FLD(layer, 0x14, float),
+                        FLD(layer, 0x18, uint32_t), FLD(self, 0, int32_t), FLD(self, 0x88, float), trace_calls);
+            } else {
+                fprintf(stderr, "skel-trace: frame=%ld model=%p slots=%d disabled=%d calls=%u\n",
+                        g_plat_frames, (void *)model, count, FLD(self, 0, int32_t), trace_calls);
+            }
+        }
+    }
+#endif
     int disabled = FLD(self, 0, int32_t);
     if (disabled == 0) {
         float rem = FLD(self, 0x88, float);

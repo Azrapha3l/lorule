@@ -17,3 +17,11 @@ void runtime_fatal(const char *fmt, ...) {
     backtrace_symbols_fd(bt, n, 2);
     abort();
 }
+
+/* A function of the game's code that the decompilation has no source for, reached through a
+ * pointer in the game data (a vtable slot of the USA build that no decompiled function covers:
+ * tools/gen_data.py points such slots here instead of at the raw 3DS address). */
+void albw_missing_fn(void) {
+    runtime_fatal("a game function with no native implementation was called (USA-only code; called from %p, "
+                  "see build/data/missing_functions.txt)", __builtin_return_address(0));
+}

@@ -11,8 +11,15 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef ALBW_NATIVE_PE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
+#if !defined(ALBW_NATIVE_PE)
 #include <ucontext.h>
+#endif
 #include "runtime.h"
 
 #if defined(__x86_64__)
@@ -22,10 +29,18 @@
 #endif
 
 void *albw_low_map(size_t size, int prot, int extra_flags) {
+#ifdef ALBW_NATIVE_PE
+    (void)extra_flags;
+    DWORD flags = MEM_RESERVE;
+    DWORD page = PAGE_NOACCESS;
+    if (prot) { flags |= MEM_COMMIT; page = PAGE_READWRITE; }
+    return VirtualAlloc(NULL, size, flags, page);
+#else
     void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | LOW_FLAGS | extra_flags, -1, 0);
     if (p == MAP_FAILED) return NULL;
     albw_check_low(p, "albw_low_map");
     return p;
+#endif
 }
 
 void albw_check_low(const void *p, const char *what) {
@@ -66,7 +81,17 @@ int albw_thread_create_low(pthread_t *out, const pthread_attr_t *attr_in, void *
 /* Run fn(arg) on the calling thread on the fixed main-thread stack (pmem.c slot 0: at the same
  * address in every run, for persistent save states; low memory, as x86-64 also needs). Same thread:
  * SDL / Qt keep their main-thread state. */
-#ifdef __ANDROID__
+#if defined(ALBW_NATIVE_PE)
+extern int albw_win_call_on_stack(void *top, int (*fn)(void *), void *arg);
+int albw_run_on_low_stack(int (*fn)(void *), void *arg, size_t stack_size) {
+    void *lo = NULL;
+    uint8_t *top = pmem_stack_slot(0, &lo, NULL);
+    if (!top) runtime_fatal("main stack: no fixed stack slot");
+    (void)lo;
+    (void)stack_size;
+    return albw_win_call_on_stack(top, fn, arg);
+}
+#elif defined(__ANDROID__)
 /* bionic has no getcontext / makecontext / swapcontext: a thread on the fixed stack instead, joined
  * here. SDL already runs SDL_main on a thread of its own on Android, so no main-thread state is lost. */
 struct LowRun { int (*fn)(void *); void *arg; int result; };

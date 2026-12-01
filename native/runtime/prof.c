@@ -12,6 +12,11 @@
  * to attribute them to a caller.
  * Written because perf_event_open is not available in this environment (perf_event_paranoid). */
 #define _GNU_SOURCE
+#ifdef ALBW_NATIVE_PE   /* no SIGPROF / dl_iterate_phdr: ALBW_PROFILE is not supported */
+#include "runtime.h"
+void prof_init(void) {}
+void prof_frame(void) {}
+#else
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -128,3 +133,4 @@ void prof_frame(void) {
     if (!g_path) return;
     if (++g_frames % 600 == 0) prof_dump();
 }
+#endif /* !ALBW_NATIVE_PE */

@@ -11,21 +11,23 @@ are rewritten with SDL3 + OpenGL. No emulator.
 
 ## You need your own game
 
-No game data is included: no ROM, keys, assets or saves. You need a **decrypted dump of the
-European release** that you made yourself:
+No game data is included: no ROM, keys, assets or saves. You need your own **decrypted dump of a
+supported release**:
 
 ```
 0487 - Legend of Zelda, The - A Link Between Worlds (Europe) (En,Fr,De,Es,It) Decrypted.3ds
+0494 - The Legend of Zelda - A Link Between Worlds (USA) Decrypted.3ds
 ```
 
 | | |
 |---|---|
-| Size | 748,580,864 bytes |
-| SHA-1 | `4d2da91fa0edef9eef07e471527461396cc3faf2` |
-| `.code` SHA-1 (what the build checks) | `2aeee593a695f2ce1196b844026567f227472f0b` |
+| | Europe | USA |
+|---|---|---|
+| `.code` SHA-1 (what the build checks) | `2aeee593a695f2ce1196b844026567f227472f0b` | `e6ab7d66ee62e879248b0660aaf38d22202e604b` |
 
-The file name itself does not matter (a renamed file works); the contents must match. The USA and
-Japanese releases do not work: the decompiled code is tied to the European release's addresses.
+The filename does not matter; the `.code` contents must match one of the supported releases above.
+The USA build uses USA function addresses and system-region defaults. Other USA revisions and the
+Japanese release are not recognized yet.
 
 ## Play
 
@@ -90,11 +92,14 @@ On-screen buttons sit below the screens; MENU opens the same menu as Esc on PC. 
 over between versions; save states do not. Build it yourself with `packaging/android/build_apk.sh`
 after `python3 tools/build_decomp.py --snapshot decomp --arch android` (needs the Android SDK and NDK).
 
-### Windows (experimental)
+### Windows (experimental legacy loader)
 
-`windows/build_windows.sh`, run on Linux after a normal build, makes `build/ALBW-windows.zip`:
-unzip it on Windows, start `ALBW.exe` and choose your `.3ds`. It reaches the title and file select
-under Wine but is not tested on real Windows hardware yet. How it works: [windows/README.md](windows/README.md).
+The current `windows/build_windows.sh` package is produced on Linux and runs a separate Linux ELF
+through a custom Windows loader. It is experimental and has only reached the title and file select
+under Wine. The project target is a Windows PE executable with the game code included, buildable on
+Windows without WSL or a Linux ELF payload. The current loader package does not meet that target.
+See [windows/README.md](windows/README.md) for the existing implementation and [ROADMAP.md](ROADMAP.md)
+for the port milestone.
 
 ## Controls
 
@@ -138,7 +143,8 @@ Saves and save states live in `~/.local/share/albw-port/`, settings in `~/.confi
 
 ### Language
 
-The European game has English, French, German, Italian and Spanish text, all in your ROM. By default the game follows
+The European game has English, French, German, Italian and Spanish text; the USA game has English.
+By default the game follows
 your computer's language (English for any other). To choose: Esc > **File** > **Language**, then File > **Reset game**
 (the text loads at start-up). The same setting is the `language` line in `layout.cfg` (`system`, `en`, `fr`, `de`, `it`,
 `es`); `ALBW_LANGUAGE=<fr|de|it|es|en or a 3DS code 0-11>` overrides it.
