@@ -22,3 +22,6 @@ native/robust/systemic3/prev_*/
 *.zip
 /screen_top.ppm
 /*.mp4
+# frozen launcher (tools/build_launcher.ps1)
+/Lorule Launcher.exe
+/dist/

@@ -193,8 +193,8 @@ static void state_dir(char *out, size_t n) {
     const char *e = getenv("ALBW_STATE_DIR");
     if (e && *e) { snprintf(out, n, "%s", e); return; }
     const char *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
-    if (x && *x) snprintf(out, n, "%s/albw-port/states", x);
-    else snprintf(out, n, "%s/.local/share/albw-port/states", h ? h : ".");
+    if (x && *x) snprintf(out, n, "%s/lorule/states", x);
+    else snprintf(out, n, "%s/.local/share/lorule/states", h ? h : ".");
 }
 static void slot_path(int slot, char *out, size_t n) {
     char d[3800];

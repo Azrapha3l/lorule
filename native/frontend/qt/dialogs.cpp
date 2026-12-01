@@ -149,10 +149,10 @@ PathsDialog::PathsDialog(QWidget *parent) : QDialog(parent) {
     QSettings &st = *fe().settings;
     rom_ = new QLineEdit(st.value(QStringLiteral("rom/path"), QString::fromLocal8Bit(qgetenv("ALBW_ROM"))).toString());
     save_ = new QLineEdit(st.value(QStringLiteral("paths/saves")).toString());
-    save_->setPlaceholderText(QStringLiteral("default: $ALBW_SAVE_DIR or ~/.local/share/albw-port/save"));
+    save_->setPlaceholderText(QStringLiteral("default: $ALBW_SAVE_DIR or ~/.local/share/lorule/save"));
     shots_ = new QLineEdit(st.value(QStringLiteral("paths/screenshots"),
                                     QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) +
-                                        QStringLiteral("/albw-port")).toString());
+                                        QStringLiteral("/lorule")).toString());
     auto *form = new QFormLayout;
     form->addRow(QStringLiteral("ROM (decrypted .3ds):"), pathRow(rom_, false, this));
     form->addRow(QStringLiteral("Save folder:"), pathRow(save_, true, this));

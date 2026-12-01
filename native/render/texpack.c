@@ -69,8 +69,8 @@ static void init(void) {
     if (env && *env) snprintf(base, sizeof base, "%s", env);
     else {
         const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-        if (xdg && *xdg) snprintf(base, sizeof base, "%s/albw-port/texture-pack", xdg);
-        else if (home) snprintf(base, sizeof base, "%s/.local/share/albw-port/texture-pack", home);
+        if (xdg && *xdg) snprintf(base, sizeof base, "%s/lorule/texture-pack", xdg);
+        else if (home) snprintf(base, sizeof base, "%s/.local/share/lorule/texture-pack", home);
     }
     if (!base[0]) return;
     size_t bl = strlen(base);

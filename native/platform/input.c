@@ -499,8 +499,8 @@ static void in_load_mapping_db(const char *path) {
 
 static const char *in_config_dir(char *buf, size_t n) {
     const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-    if (x && *x) snprintf(buf, n, "%s/albw-port", x);
-    else if (h && *h) snprintf(buf, n, "%s/.config/albw-port", h);
+    if (x && *x) snprintf(buf, n, "%s/lorule", x);
+    else if (h && *h) snprintf(buf, n, "%s/.config/lorule", h);
     else snprintf(buf, n, ".");
     return buf;
 }

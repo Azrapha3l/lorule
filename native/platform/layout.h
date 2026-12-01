@@ -16,7 +16,7 @@
  * All rectangles are in window PIXELS (framebuffer pixels, top-left origin, y down).
  *
  * Config file (text, locale independent), default path:
- *   $ALBW_LAYOUT_CFG, else $XDG_CONFIG_HOME/albw-port/layout.cfg, else ~/.config/albw-port/layout.cfg
+ *   $ALBW_LAYOUT_CFG, else $XDG_CONFIG_HOME/lorule/layout.cfg, else ~/.config/lorule/layout.cfg
  *   # comment
  *   preset default            default | side_by_side | large_top | pip | top_only | bottom_only | custom
  *   swap 0                    1 = exchange the two screens' places in the presets

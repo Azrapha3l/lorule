@@ -1183,13 +1183,13 @@ static void plat_layout_cursor(int which) {
     if (g_layout_cursor[which]) SDL_SetCursor(g_layout_cursor[which]);
 }
 
-/* F12: save both screens (the last finished frame) to ~/.local/share/albw-port/screenshots/
+/* F12: save both screens (the last finished frame) to ~/.local/share/lorule/screenshots/
  * shot_<time>_top.ppm / _bottom.ppm. Kept out of plat_end_frame (save states record its code). */
 static void __attribute__((noinline)) plat_screenshot_now(void) {
     const char *home = getenv("HOME"), *xdg = getenv("XDG_DATA_HOME");
     char dir[600];
-    if (xdg && *xdg) snprintf(dir, sizeof dir, "%s/albw-port/screenshots", xdg);
-    else snprintf(dir, sizeof dir, "%s/.local/share/albw-port/screenshots", home ? home : ".");
+    if (xdg && *xdg) snprintf(dir, sizeof dir, "%s/lorule/screenshots", xdg);
+    else snprintf(dir, sizeof dir, "%s/.local/share/lorule/screenshots", home ? home : ".");
     char cmd[700];
     snprintf(cmd, sizeof cmd, "mkdir -p '%s'", dir);
     if (system(cmd) != 0) return;

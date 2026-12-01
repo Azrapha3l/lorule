@@ -289,8 +289,8 @@ static void autotestStep(int f) {
 
 // ------------------------------------------------------------------ C ABI
 static QSettings *openSettings() {
-    // ~/.config/albw-port/qt-frontend.conf (follows XDG_CONFIG_HOME)
-    return new QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("albw-port"),
+    // ~/.config/lorule/qt-frontend.conf (follows XDG_CONFIG_HOME)
+    return new QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("lorule"),
                          QStringLiteral("qt-frontend"));
 }
 
@@ -320,7 +320,7 @@ extern "C" void fe_prepare(int *argc, char **argv) {
     // separate windows: the bottom screen's view (its own QOpenGLWidget context) samples the
     // screen textures the game renders in the main view's context
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
-    QCoreApplication::setOrganizationName(QStringLiteral("albw-port"));
+    QCoreApplication::setOrganizationName(QStringLiteral("lorule"));
     QCoreApplication::setApplicationName(QStringLiteral("qt-frontend"));
     s.app = new QApplication(s_argc, s.argv);
     std::setlocale(LC_NUMERIC, "C");  // C code formats numbers; Qt set the user locale

@@ -8,7 +8,7 @@
  *   Switch Pro / Joy-Cons, 8BitDo, Steam, GameCube adapters and the generic USB pads covered by
  *   SDL's built-in mapping database.
  * - Extra SDL mappings are loaded at start-up from (first found wins, all are tried):
- *       $XDG_CONFIG_HOME/albw-port/gamecontrollerdb.txt   (default ~/.config/albw-port/...)
+ *       $XDG_CONFIG_HOME/lorule/gamecontrollerdb.txt   (default ~/.config/lorule/...)
  *       ./gamecontrollerdb.txt
  *   (the community file https://github.com/mdqinc/SDL_GameControllerDB works as is; SDL itself
  *   also honours the SDL_GAMECONTROLLERCONFIG / SDL_GAMECONTROLLERCONFIG_FILE env variables).
@@ -23,8 +23,8 @@
  *   PlatInput.gyro; otherwise those report a controller lying still (see platform.h).
  *
  * ================================================================== config file
- * Path: $ALBW_INPUT_CFG if set, else $XDG_CONFIG_HOME/albw-port/input.cfg (default
- * ~/.config/albw-port/input.cfg). Missing file = built-in defaults (input_save() writes one).
+ * Path: $ALBW_INPUT_CFG if set, else $XDG_CONFIG_HOME/lorule/input.cfg (default
+ * ~/.config/lorule/input.cfg). Missing file = built-in defaults (input_save() writes one).
  * The file is re-read automatically when its modification time changes (checked about once a
  * second) and on input_reload().
  *

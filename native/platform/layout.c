@@ -466,8 +466,8 @@ const char *layout_default_path(void) {
     const char *e = getenv("ALBW_LAYOUT_CFG");
     if (e && *e) return e;
     const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-    if (x && *x) snprintf(buf, sizeof buf, "%s/albw-port/layout.cfg", x);
-    else snprintf(buf, sizeof buf, "%s/.config/albw-port/layout.cfg", h ? h : ".");
+    if (x && *x) snprintf(buf, sizeof buf, "%s/lorule/layout.cfg", x);
+    else snprintf(buf, sizeof buf, "%s/.config/lorule/layout.cfg", h ? h : ".");
     return buf;
 }
 

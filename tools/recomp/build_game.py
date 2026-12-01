@@ -280,13 +280,29 @@ def main():
         if pr:
             pr = pr + (ptr_params(native[c], c), param_names(native[c], c))
         (bridges if pr else nobridge).append((c, pr))
-    entries, generic = [], 0
+    # native code calls game functions through its own declarations ("int16_t *func_003D4C40(int16_t *,
+    # int16_t *, int16_t *, int x, int y);"): when the decomp has no prototype, the entry takes the native
+    # one, or a call with a 5th / float argument would lose it (the circle pad Y of 003D3800)
+    decl_of = {}
+    rx_decl = re.compile(r"^[ \t]*(?:extern\s+)?((?:const\s+)?[A-Za-z_][\w \t\*]*?\bfunc_([0-9A-F]{8})\s*\([^;{)]*\))\s*;", re.M)
+    hdrs = []
+    for d in ["native/include"] + [k for k in keep if os.path.isdir(os.path.join(ROOT, k))]:
+        for base, _, fs in os.walk(os.path.join(ROOT, d)):
+            hdrs += [os.path.join(base, f) for f in fs if f.endswith(".h")]
+    for f in native_files + hdrs:
+        for m in rx_decl.finditer(open(f, errors="replace").read()):
+            decl_of.setdefault(int(m.group(2), 16), m.group(1) + " {")
+    entries, generic, from_native = [], 0, 0
     for s in sorted(bodies):
         pr = proto(decomp_src(s), s)
+        if (not pr or arm_slots(pr[0]) is None) and s in decl_of:
+            pr = proto(decl_of[s], s)
+            from_native += 1 if pr and arm_slots(pr[0]) is not None else 0
         if not pr or arm_slots(pr[0]) is None:
             pr, generic = ([0, 0, 0, 0], "w"), generic + 1
         entries.append((s, pr))
-    print("bridges %d (no prototype: %d -> generic), entries %d (generic: %d)" % (len(bridges), len(nobridge), len(entries), generic))
+    print("bridges %d (no prototype: %d -> generic), entries %d (generic: %d, native declaration: %d)"
+          % (len(bridges), len(nobridge), len(entries), generic, from_native))
 
     # ---------------------------------------------------------------- emit
     for f in os.listdir(OUT):

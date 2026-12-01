@@ -1,0 +1,60 @@
+# Builds "Lorule Launcher.exe" (tools/launcher.py frozen with PyInstaller) and the distribution folder
+# dist\Lorule\ that is handed out (zip it as it is):
+#
+#   powershell -ExecutionPolicy Bypass -File tools\build_launcher.ps1 [-NoDist]
+#
+#   dist\Lorule\Lorule Launcher.exe   the launcher; also the Python that runs the tool scripts below
+#   dist\Lorule\tools\                build steps (extract, recompile, link)
+#   dist\Lorule\native\               the native platform layer, compiled on the player's PC
+#   dist\Lorule\decomp\               function prototypes and data names the recompiler reads
+#   dist\Lorule\third_party\          licences of bundled code; LICENSE, README.md, VERSION
+#
+# Only files Git tracks (or new files Git does not ignore) are copied, so nothing from build\ or from a
+# ROM can end up in the folder. Not included, fetched by the launcher on the player's PC (SHA-256
+# checked): the LLVM-MinGW toolchain, SDL3, zlib. The player supplies the ROM.
+#
+# Needs Python 3.10+ and Git on this PC to build; the player needs neither. PyInstaller is installed
+# into build\launcher-venv (first run only, from PyPI). A copy of the exe is also put in the source
+# folder, where it works on this checkout.
+param(
+    [string]$Python = "python",
+    [string]$PyInstallerVersion = "6.16.0",
+    [switch]$NoDist
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$venv = Join-Path $root "build\launcher-venv"
+$py = Join-Path $venv "Scripts\python.exe"
+$work = Join-Path $root "build\launcher-pyi"
+$name = "Lorule Launcher"
+
+if (-not (Test-Path $py)) {
+    Write-Host "Creating $venv"
+    & $Python -m venv $venv
+    if ($LASTEXITCODE) { throw "python -m venv failed (is Python 3.10+ on PATH? use -Python <path>)" }
+}
+& $py -m pip install --disable-pip-version-check -q "pyinstaller==$PyInstallerVersion"
+if ($LASTEXITCODE) { throw "pip install pyinstaller==$PyInstallerVersion failed" }
+
+# The exe runs the tool scripts itself, so bundle every standard-library module they import.
+$launcher = Join-Path $root "tools\launcher.py"
+$mods = & $py $launcher --list-imports
+if ($LASTEXITCODE) { throw "launcher.py --list-imports failed" }
+$hidden = @()
+foreach ($m in $mods) { if ($m) { $hidden += @("--hidden-import", $m.Trim()) } }
+
+$pyiArgs = @("-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
+             "--name", $name, "--distpath", $root, "--workpath", $work, "--specpath", $work) +
+           $hidden + @($launcher)
+& $py @pyiArgs
+if ($LASTEXITCODE) { throw "PyInstaller failed" }
+$exe = Join-Path $root "$name.exe"
+Write-Host "Built $exe"
+if ($NoDist) { exit 0 }
+
+$dist = Join-Path $root "dist\Lorule"
+& $py $launcher --make-dist $dist
+if ($LASTEXITCODE) { throw "launcher.py --make-dist failed" }
+Copy-Item -LiteralPath $exe -Destination (Join-Path $dist "$name.exe") -Force
+$mb = [math]::Round(((Get-ChildItem -LiteralPath $dist -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
+Write-Host "Distribution folder: $dist ($mb MB)"

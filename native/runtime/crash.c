@@ -3,8 +3,8 @@
  * the game functions keep their func_<USA ADDR> names through -rdynamic) to stderr and append
  * it to a crash log, then the default action runs (core dump / exit status unchanged, so gdb,
  * coredumpctl and the test scripts see the crash as before).
- *   log file: $ALBW_CRASH_LOG, else $XDG_STATE_HOME/albw-port/crash.log, else
- *             ~/.local/state/albw-port/crash.log (directory created at install)
+ *   log file: $ALBW_CRASH_LOG, else $XDG_STATE_HOME/lorule/crash.log, else
+ *             ~/.local/state/lorule/crash.log (directory created at install)
  *   ALBW_CRASH_HANDLER=0 leaves the signals alone.
  * Runs on an alternate signal stack, so a stack overflow is reported too. Only async-signal-safe
  * calls in the handler (write/open/close, backtrace pre-warmed at install so it does not load
@@ -13,7 +13,7 @@
 #ifdef ALBW_NATIVE_PE
 /* Windows PE build: an unhandled-exception filter reports the same essentials (exception, fault
  * address, faulting instruction, presented frame number, backtrace as module+offset; func_<ADDR>
- * names come from the linker map build/win/albw.exe.map) to stderr and the crash log, then lets
+ * names come from the linker map build/win/lorule.exe.map) to stderr and the crash log, then lets
  * Windows' default handling run. ALBW_CRASH_HANDLER=0 leaves it alone. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -33,7 +33,7 @@ void albw_code_range_init(void);
 static void report(FILE *out, EXCEPTION_POINTERS *ep) {
     EXCEPTION_RECORD *er = ep->ExceptionRecord;
     CONTEXT *c = ep->ContextRecord;
-    fprintf(out, "\n=== albw crash: exception 0x%08lX at %p, frame %ld\n", er->ExceptionCode, er->ExceptionAddress,
+    fprintf(out, "\n=== lorule crash: exception 0x%08lX at %p, frame %ld\n", er->ExceptionCode, er->ExceptionAddress,
             g_plat_frames);
     if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
         fprintf(out, "%s address %p\n", er->ExceptionInformation[0] == 1 ? "write to" : er->ExceptionInformation[0] == 8 ?
@@ -76,8 +76,8 @@ void runtime_install_crash_handler(void) {
     if (off && !strcmp(off, "0")) return;
     const char *p = getenv("ALBW_CRASH_LOG"), *st = getenv("XDG_STATE_HOME"), *la = getenv("LOCALAPPDATA");
     if (p && *p) snprintf(g_log_path, sizeof g_log_path, "%s", p);
-    else if (st && *st) snprintf(g_log_path, sizeof g_log_path, "%s/albw-port/crash.log", st);
-    else if (la && *la) snprintf(g_log_path, sizeof g_log_path, "%s/albw-port/crash.log", la);
+    else if (st && *st) snprintf(g_log_path, sizeof g_log_path, "%s/lorule/crash.log", st);
+    else if (la && *la) snprintf(g_log_path, sizeof g_log_path, "%s/lorule/crash.log", la);
     if (g_log_path[0]) {
         char d[512];
         snprintf(d, sizeof d, "%s", g_log_path);
@@ -270,8 +270,8 @@ void runtime_install_crash_handler(void) {
         snprintf(g_log_path, sizeof g_log_path, "%s", p);
     } else {
         const char *st = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
-        if (st && *st) snprintf(g_log_path, sizeof g_log_path, "%s/albw-port/crash.log", st);
-        else if (home && *home) snprintf(g_log_path, sizeof g_log_path, "%s/.local/state/albw-port/crash.log", home);
+        if (st && *st) snprintf(g_log_path, sizeof g_log_path, "%s/lorule/crash.log", st);
+        else if (home && *home) snprintf(g_log_path, sizeof g_log_path, "%s/.local/state/lorule/crash.log", home);
     }
     if (g_log_path[0]) mkdir_p(g_log_path);
     { void *warm[2]; (void)backtrace(warm, 2); } /* load libgcc's unwinder now, not in the handler */

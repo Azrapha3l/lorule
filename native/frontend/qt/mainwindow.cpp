@@ -439,7 +439,7 @@ void MainWindow::setRenderScale(int n) {
 QString MainWindow::takeScreenshot() {
     QSettings &st = *fe().settings;
     QString dir = st.value(QStringLiteral("paths/screenshots"),
-                           QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + QStringLiteral("/albw-port"))
+                           QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + QStringLiteral("/lorule"))
                       .toString();
     QDir().mkpath(dir);
     QString f = dir + QStringLiteral("/albw_%1.png").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Link the standalone Windows PE game (i686): the tools/link.sh steps for COFF objects.
 
-  python3 tools/link_pe.py [--out build/win/albw.exe] [--jobs N]
+  python3 tools/link_pe.py [--out build/win/lorule.exe] [--jobs N]
       (after: python3 tools/build_decomp.py --arch windows --snapshot decomp)
 
 Runs on Windows (LLVM-MinGW) or Linux (cross: an LLVM-MinGW toolchain on PATH). Inputs:
@@ -258,7 +258,7 @@ def link(a, inputs, extra, out, B, allow_undefined=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="build/win/albw.exe")
+    ap.add_argument("--out", default="build/win/lorule.exe")
     ap.add_argument("--work", default="", help="folder for intermediate files (default: next to --out)")
     ap.add_argument("--recomp", default="", help="link the recompiled game (tools/recomp/build_game.py output dir) "
                     "instead of the decomp objects; only the native sources it kept are compiled")

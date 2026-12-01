@@ -10,12 +10,24 @@ is committed or packaged. The finished game must be run with the same release it
 
 ## Windows: the launcher (recompiled game, recommended)
 
-`ALBW Launcher.cmd` (or `python tools/launcher.py --cli <rom.3ds> --out <folder>`) prepares a game
+`Lorule Launcher.exe` (or `Lorule Launcher.cmd` or `python tools/launcher.py --cli <rom.3ds> --out <folder>`) prepares a game
 folder from your ROM. It extracts the ROM into `game/`, statically recompiles the ROM's own ExeFS `.code`
-to C (`tools/recomp/build_game.py`), links `albw.exe` (`tools/link_pe.py --recomp`), and creates `saves/`
+to C (`tools/recomp/build_game.py`), links `lorule.exe` (`tools/link_pe.py --recomp`), and creates `saves/`
 and `config/`. The decomp sources are only read for function signatures (`build_decomp.py
 --sources-only`; nothing from them is compiled). This build fixes the animation freeze of the
 decomp-based exe below. Takes about 1–3 minutes (once the toolchain is downloaded).
+
+`tools/build_launcher.ps1` freezes the launcher into `Lorule Launcher.exe` (PyInstaller, installed into
+`build/launcher-venv` on the first run) and assembles `dist/Lorule/`, the folder to zip and hand out:
+the exe plus `tools/`, `native/`, `decomp/`, `third_party/`, LICENSE, README.md, VERSION (only files Git
+tracks or does not ignore: nothing from `build/` or a ROM). The exe is also the Python that runs the
+tool scripts, so it stays next to those folders; players need neither Python nor Git. The toolchain,
+SDL3 and zlib are downloaded by the launcher on the player's PC (SHA-256 checked); the player supplies
+the ROM. `-NoDist` builds only the exe (a copy in the source folder works on the checkout).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build_launcher.ps1
+```
 
 ## Windows 10/11 (decomp-based PE, CMake, no WSL)
 
@@ -28,15 +40,15 @@ cmake --preset windows-i686 -DALBW_ROM="C:/path/to/your USA game.3ds"
 cmake --build --preset windows-i686
 ```
 
-Output: `build/win/albw.exe` (one 32-bit PE with the game code in it) and `build/win/SDL3.dll`.
+Output: `build/win/lorule.exe` (one 32-bit PE with the game code in it) and `build/win/SDL3.dll`.
 Start it with the ROM path in `ALBW_ROM` (or a `rom.3ds` in the working folder):
 
 ```powershell
-$env:ALBW_ROM = "C:/path/to/your USA game.3ds"; build/win/albw.exe
+$env:ALBW_ROM = "C:/path/to/your USA game.3ds"; build/win/lorule.exe
 ```
 
-Settings and saves use the same files as on Linux, under `%USERPROFILE%/.config/albw-port` and
-`%USERPROFILE%/.local/share/albw-port` (or `ALBW_DATA_DIR` for a portable folder). Controls are
+Settings and saves use the same files as on Linux, under `%USERPROFILE%/.config/lorule` and
+`%USERPROFILE%/.local/share/lorule` (or `ALBW_DATA_DIR` for a portable folder). Earlier `albw-port` folders are moved to `lorule` on the first start, and every `ALBW_*` environment variable can also be given as `LORULE_*`. Controls are
 in README.md (Esc opens the menu).
 
 ## Linux
@@ -70,6 +82,6 @@ use the `linux-cross-windows` preset.
 - Save states are not available yet (no `.ssmap` from the PE linker map, no cross-build
   conversion: `ss_convert.c` reads ELF images).
 - No descriptive symbol aliases (`native/names.txt`); the crash log gives module offsets
-  (look them up in `build/win/albw.exe.map`).
+  (look them up in `build/win/lorule.exe.map`).
 - The profiler (`ALBW_PROFILE`) is Linux only.
 - Console subsystem: a console window opens with the game log.

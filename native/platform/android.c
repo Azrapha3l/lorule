@@ -3,7 +3,7 @@
  *   folders   everything lives in the app's external files folder (Android/data/<package>/files,
  *             reachable over USB / adb), else its internal one: HOME and the three XDG folders point
  *             there, so saves, settings, save states, texture packs and logs keep their Linux layout
- *             under it (.local/share/albw-port, .config/albw-port, ...).
+ *             under it (.local/share/lorule, .config/lorule, ...).
  *   log       stderr / stdout go to logcat (tag "albw") and to albw.log in that folder.
  *   ROM       ALBW_ROM, else rom.3ds in that folder, else the file chosen in Android's file picker,
  *             copied once to rom.3ds (the game reads the ROM with pread, a content URI has no path).
@@ -160,7 +160,7 @@ void albw_android_setup(void) {
         snprintf(d, sizeof d, "%s/%s", g_base, sub[i][1]);
         mkdir(d, 0755);
         setenv(sub[i][0], d, 1);
-        snprintf(d, sizeof d, "%s/%s/albw-port", g_base, sub[i][1]);   /* the files written there assume it exists */
+        snprintf(d, sizeof d, "%s/%s/lorule", g_base, sub[i][1]);   /* the files written there assume it exists */
         mkdir(d, 0755);
     }
     if (chdir(g_base)) { /* relative paths then resolve against / (read-only): logged below */ }

@@ -14,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$PWD
-CFG="${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/lorule"
 DEPS=1 ROM=""
 for a in "$@"; do
     case "$a" in

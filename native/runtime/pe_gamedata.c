@@ -36,7 +36,7 @@ __attribute__((constructor(101))) static void albw_pe_gamedata_init(void) {
         size_t n = (size_t)(uintptr_t)albw_pe_code_size;
         uint8_t *at = VirtualAlloc(NULL, LOSZ, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         if (!at) {
-            MessageBoxA(NULL, "Cannot allocate the game code image.", "A Link Between Worlds", MB_ICONERROR);
+            MessageBoxA(NULL, "Cannot allocate the game code image.", "Lorule", MB_ICONERROR);
             ExitProcess(1);
         }
         memcpy(at, albw_pe_code_image, n < LOSZ ? n : LOSZ);
@@ -60,7 +60,7 @@ __attribute__((constructor(101))) static void albw_pe_gamedata_init(void) {
             char msg[200];
             snprintf(msg, sizeof msg, "Cannot place the game data at %p (error %lu).\n"
                      "Another program may have injected a DLL at that address.", dst, GetLastError());
-            MessageBoxA(NULL, msg, "A Link Between Worlds", MB_ICONERROR);
+            MessageBoxA(NULL, msg, "Lorule", MB_ICONERROR);
             ExitProcess(1);
         }
         if (src) memcpy(dst, src, size);

@@ -3,7 +3,7 @@
 # and drive the link); CMake orders them, passes the toolchain and runs them incrementally.
 #
 #   cmake --preset windows-i686 -DALBW_ROM="C:/path/to/your USA game.3ds"
-#   cmake --build --preset windows-i686            -> build/win/albw.exe (+ SDL3.dll)
+#   cmake --build --preset windows-i686            -> build/win/lorule.exe (+ SDL3.dll)
 #
 #   cmake --preset linux-x86 -DALBW_ROM=/path/to/game.3ds
 #   cmake --build --preset linux-x86               -> build/albw (Linux ELF, as ./build.sh)
@@ -100,12 +100,12 @@ if(ALBW_TARGET STREQUAL "windows")
     USES_TERMINAL VERBATIM)
   add_dependencies(albw_decomp albw_code albw_win_deps)
 
-  # native layer + game data + adapters + link -> build/win/albw.exe
+  # native layer + game data + adapters + link -> build/win/lorule.exe
   add_custom_target(albw ALL
-    COMMAND ${_env} "${PY}" tools/link_pe.py --jobs ${ALBW_JOBS} --out build/win/albw.exe
-    BYPRODUCTS "${SRC}/build/win/albw.exe" "${SRC}/build/win/SDL3.dll"
+    COMMAND ${_env} "${PY}" tools/link_pe.py --jobs ${ALBW_JOBS} --out build/win/lorule.exe
+    BYPRODUCTS "${SRC}/build/win/lorule.exe" "${SRC}/build/win/SDL3.dll"
     WORKING_DIRECTORY "${SRC}"
-    COMMENT "Linking the Windows game (build/win/albw.exe)"
+    COMMENT "Linking the Windows game (build/win/lorule.exe)"
     USES_TERMINAL VERBATIM)
   add_dependencies(albw albw_decomp)
 else()

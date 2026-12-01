@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""ALBW launcher: prepares a playable game folder from your own decrypted .3ds.
+"""Lorule launcher: prepares a playable game folder from your own decrypted .3ds.
 
   python tools/launcher.py                       window: pick the ROM and a folder, Prepare, Play
   python tools/launcher.py --cli ROM [--out DIR] the same steps without a window
 
 The launcher only prepares; the game is then started from the folder:
 
-  <folder>/albw.exe, SDL3.dll   built here, on this PC, from your ROM
+  <folder>/lorule.exe, SDL3.dll   built here, on this PC, from your ROM
   <folder>/game/                the game data extracted from the .3ds (romfs.bin, exefs.bin, region):
-                                albw.exe reads it instead of the .3ds
+                                lorule.exe reads it instead of the .3ds
   <folder>/saves/               in-game saves (saves/data: save states, texture packs)
   <folder>/config/              settings (config/state: logs, crash log)
 
 Steps: 1 toolchain + SDL3 / zlib (tools/win_deps.py, downloaded once, SHA-256 checked) -> 2 verify
 the ROM and extract it (tools/extract_code.py --game-dir) -> 3 function
 signatures (tools/build_decomp.py --sources-only: the decomp's C prototypes, nothing compiled) ->
-4 recompile the ROM's .code to C and compile it (tools/recomp/build_game.py) -> 5 link albw.exe with
+4 recompile the ROM's .code to C and compile it (tools/recomp/build_game.py) -> 5 link lorule.exe with
 the game data generated from the ROM (tools/link_pe.py --recomp) -> 6 saves/, config/.
 Nothing from the ROM leaves this PC; re-run Prepare after updating the launcher.
 """
@@ -27,10 +27,14 @@ import subprocess
 import sys
 import threading
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Frozen ("Lorule Launcher.exe", tools/build_launcher.ps1): the exe sits in the source folder and is also the
+# Python that runs every tool script (steps() and link_pe.py call sys.executable with a .py path).
+FROZEN = getattr(sys, "frozen", False)
+ROOT = (os.path.dirname(os.path.abspath(sys.executable)) if FROZEN
+        else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOLCHAIN_BIN = os.path.join(ROOT, "build", "toolchains", "llvm-mingw-20261117-ucrt-x86_64", "bin")
 SETTINGS = os.path.join(ROOT, "build", "launcher.json")
-DEFAULT_OUT = os.path.join(ROOT, "build", "ALBW")
+DEFAULT_OUT = os.path.join(ROOT, "build", "Lorule")
 
 
 def steps(rom, out, jobs):
@@ -46,8 +50,8 @@ def steps(rom, out, jobs):
                                  os.path.join(ROOT, "decomp"), "--sources-only", "--jobs", str(jobs)]),
         ("Recompile the game code", [py, os.path.join(ROOT, "tools", "recomp", "build_game.py"),
                                      "--jobs", str(jobs)]),
-        ("Link albw.exe", [py, t("link_pe.py"), "--jobs", str(jobs), "--recomp",
-                           os.path.join(ROOT, "build", "recomp", "game"), "--out", os.path.join(out, "albw.exe"),
+        ("Link lorule.exe", [py, t("link_pe.py"), "--jobs", str(jobs), "--recomp",
+                           os.path.join(ROOT, "build", "recomp", "game"), "--out", os.path.join(out, "lorule.exe"),
                            "--work", os.path.join(ROOT, "build", "launcher-work")]),
     ]
 
@@ -78,7 +82,12 @@ def prepare(rom, out, log, jobs=None):
     log("\n== %d/%d  Folders\n" % (total, total))
     for d in ("saves", "config"):
         os.makedirs(os.path.join(out, d), exist_ok=True)
-    log("Ready: %s\n" % os.path.join(out, "albw.exe"))
+    for old in ("albw.exe", "albw.exe.map"):   # the game's earlier name (settings move by themselves)
+        try:
+            os.remove(os.path.join(out, old))
+        except OSError:
+            pass
+    log("Ready: %s\n" % os.path.join(out, "lorule.exe"))
     return True
 
 
@@ -99,7 +108,7 @@ def gui():
     from tkinter import filedialog, messagebox, scrolledtext
     s = load_settings()
     root = tk.Tk()
-    root.title("A Link Between Worlds - Launcher")
+    root.title("Lorule Launcher")
     root.geometry("760x520")
     rom_v = tk.StringVar(value=s.get("rom", ""))
     out_v = tk.StringVar(value=s.get("out", DEFAULT_OUT))
@@ -140,7 +149,7 @@ def gui():
 
     def ready():
         o = out_v.get()
-        return os.path.isfile(os.path.join(o, "albw.exe")) and os.path.isfile(os.path.join(o, "game", "romfs.bin"))
+        return os.path.isfile(os.path.join(o, "lorule.exe")) and os.path.isfile(os.path.join(o, "game", "romfs.bin"))
 
     def do_prepare():
         rom, out = rom_v.get().strip(), out_v.get().strip()
@@ -155,7 +164,7 @@ def gui():
 
     def do_play():
         o = out_v.get()
-        subprocess.Popen([os.path.join(o, "albw.exe")], cwd=o)
+        subprocess.Popen([os.path.join(o, "lorule.exe")], cwd=o)
 
     prep_b = tk.Button(bar, text="Prepare", width=12, command=do_prepare)
     prep_b.pack(side="right", padx=4)
@@ -165,8 +174,76 @@ def gui():
     root.mainloop()
 
 
+DIST_DIRS = ("tools", "native", "decomp", "third_party")
+DIST_FILES = ("LICENSE", "README.md", "VERSION")
+
+
+def make_dist(dest):
+    """Copy what the launcher needs next to it (tools/build_launcher.ps1): the files of DIST_DIRS and
+    DIST_FILES that Git tracks or does not ignore, so nothing generated or taken from a ROM is copied."""
+    import shutil
+    out = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+                          *DIST_DIRS, *DIST_FILES], capture_output=True, check=True).stdout
+    files = sorted({f for f in out.decode("utf-8").split("\0") if f and os.path.isfile(os.path.join(ROOT, f))})
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    for f in files:
+        d = os.path.join(dest, f)
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, f), d)
+    print("copied %d files to %s" % (len(files), dest))
+
+
+def run_script(argv):
+    """Frozen exe as `python script.py args`: run a tool script from the source folder."""
+    import runpy
+    if os.name == "nt":
+        # the frozen exe is a windowed program with no console: every console program a tool starts
+        # (clang, lld, ...) would open its own window, so start them all without one
+        _init = subprocess.Popen.__init__
+
+        def _no_window(self, *a, **k):
+            if not k.get("creationflags"):
+                k["creationflags"] = subprocess.CREATE_NO_WINDOW
+            _init(self, *a, **k)
+        subprocess.Popen.__init__ = _no_window
+    path = os.path.abspath(argv[0])
+    sys.argv = [path] + argv[1:]
+    sys.path.insert(0, os.path.dirname(path))
+    runpy.run_path(path, run_name="__main__")
+
+
+def tool_imports():
+    """Standard-library modules the tool scripts import (bundled into the frozen exe)."""
+    import ast
+    names = set()
+    for d, _, files in os.walk(os.path.join(ROOT, "tools")):
+        for f in files:
+            if not f.endswith(".py"):
+                continue
+            try:
+                tree = ast.parse(open(os.path.join(d, f), encoding="utf-8").read())
+            except (SyntaxError, UnicodeDecodeError, ValueError):
+                continue
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Import):
+                    names.update(a.name for a in n.names)
+                elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                    names.add(n.module)
+    return sorted(m for m in names if m.split(".")[0] in sys.stdlib_module_names)
+
+
 def main():
-    ap = argparse.ArgumentParser(description="ALBW launcher (prepare a game folder from your .3ds)")
+    if FROZEN and len(sys.argv) > 1 and sys.argv[1].lower().endswith(".py"):
+        run_script(sys.argv[1:])
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--make-dist":
+        make_dist(os.path.abspath(sys.argv[2]))
+        return
+    if sys.argv[1:] == ["--list-imports"]:
+        print("\n".join(tool_imports()))
+        return
+    ap = argparse.ArgumentParser(description="Lorule launcher (prepare a game folder from your .3ds)")
     ap.add_argument("--cli", metavar="ROM", help="prepare without a window")
     ap.add_argument("--out", default=None, help="game folder (default %s)" % DEFAULT_OUT)
     ap.add_argument("--jobs", type=int, default=None)

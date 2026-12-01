@@ -17,9 +17,9 @@
  * Nothing here interprets an IPC buffer or a svc: the functions are reimplemented from their
  * meaning (open/read/write/close a file, open/format an archive...).
  *
- * ROM:      env ALBW_ROM, else the path build.sh saved in ~/.config/albw-port/rom_path, else rom.3ds.  NCSD (.3ds/.cci) or bare NCCH
+ * ROM:      env ALBW_ROM, else the path build.sh saved in ~/.config/lorule/rom_path, else rom.3ds.  NCSD (.3ds/.cci) or bare NCCH
  *           (.cxi), must be decrypted (checked via the plaintext IVFC magic).
- * Save dir: env ALBW_SAVE_DIR (default $HOME/.local/share/albw-port/save):
+ * Save dir: env ALBW_SAVE_DIR (default $HOME/.local/share/lorule/save):
  *             savedata/             archive 0x4 (SaveData) - the game's "Save_%d.bin" files etc.
  *             savedata.format       format info written by FormatSaveData; absent = not formatted
  *             extdata/<hi>_<lo>/    archive 0x6 (ExtSaveData), created on open
@@ -180,8 +180,8 @@ static int read_exact(int fd, void *buf, size_t n, uint64_t off) {
 static void rom_forget(const char *path) {
     char f[4096], saved[4096] = "";
     const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
-    if (xdg && *xdg) snprintf(f, sizeof f, "%s/albw-port/rom_path", xdg);
-    else if (home && *home) snprintf(f, sizeof f, "%s/.config/albw-port/rom_path", home);
+    if (xdg && *xdg) snprintf(f, sizeof f, "%s/lorule/rom_path", xdg);
+    else if (home && *home) snprintf(f, sizeof f, "%s/.config/lorule/rom_path", home);
     else return;
     FILE *c = fopen(f, "r");
     if (!c) return;
@@ -274,12 +274,12 @@ static void rom_open_locked(void) {
     static char cfg_path[4096];
     if (!path || !*path) {
         /* started without run.sh: the ROM recorded by build.sh ($XDG_CONFIG_HOME or
-         * ~/.config/albw-port/rom_path), then rom.3ds in the working directory */
+         * ~/.config/lorule/rom_path), then rom.3ds in the working directory */
         char f[4096];
         const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
         f[0] = 0;
-        if (xdg && *xdg) snprintf(f, sizeof f, "%s/albw-port/rom_path", xdg);
-        else if (home && *home) snprintf(f, sizeof f, "%s/.config/albw-port/rom_path", home);
+        if (xdg && *xdg) snprintf(f, sizeof f, "%s/lorule/rom_path", xdg);
+        else if (home && *home) snprintf(f, sizeof f, "%s/.config/lorule/rom_path", home);
         FILE *cf = f[0] ? fopen(f, "r") : NULL;
         if (cf) {
             if (fgets(cfg_path, sizeof cfg_path, cf)) cfg_path[strcspn(cfg_path, "\r\n")] = 0;
@@ -454,7 +454,7 @@ static const char *save_root_locked(void) {
         r = snprintf(save_root, sizeof save_root, "%s", e);
     } else {
         const char *home = getenv("HOME");
-        r = snprintf(save_root, sizeof save_root, "%s/.local/share/albw-port/save",
+        r = snprintf(save_root, sizeof save_root, "%s/.local/share/lorule/save",
                      home && *home ? home : ".");
     }
     if (r < 0 || (size_t)r >= sizeof save_root)

@@ -69,7 +69,19 @@ the 1230 static constructors, enters game main and `nngxInitialize`.
   native (tolower read the ctype table the C-library start-up sets; that start-up is not run), and
   pe_gamedata.c reserves 0x14000000..0x1C000000 so host pointers never fall in the 3DS FCRAM range that
   game code converts inline to GPU physical addresses (003DF50C / 003DFAC8; renderer read 0x24F71280).
-  An unattended 100 s title/attract run no longer crashes. More fixes that got it there:
+  An unattended 100 s title/attract run no longer crashes.
+  2026-12-01: walking works in all directions (user-tested). The circle pad clamp 003D4C40 takes 5
+  arguments; without a decomp prototype its entry was generic (r0-r3) and lost the 5th (stick Y).
+  Entries without a decomp prototype now take the native code's declaration (21 entries).
+  Renamed what users see to Lorule: `lorule.exe`, `Lorule Launcher.exe` / `.cmd`, settings / saves /
+  logs in `lorule` folders (earlier `albw-port` folders are moved on first start; portable folder
+  `lorule-data`, `albw-data` still found), `LORULE_*` environment variables as aliases of `ALBW_*`,
+  window title "Lorule - A Link Between Worlds". Internal names and the Linux ELF path `build/albw` stay.
+  `tools/build_launcher.ps1` builds the frozen launcher and `dist/Lorule/` (exe + tools, native, decomp,
+  third_party: Git-tracked files only). A Prepare from that folder alone (toolchain linked in) built a
+  working lorule.exe; its link has 15 decomp pool names instead of 63909 (those were leftovers of the
+  decomp build in the checkout). The frozen exe starts every tool process without a console window.
+  More fixes that got it there:
   - Pool words / adr naming: recompiled entries are named `func_<USA addr>`; 4 relocated decomp starts
     (gamecode.usa_start_fixes) had decomp names pointing at the wrong function (an empty ctor instead of
     00300BE4), and link_pe renames them in gamedata.s (manifest `renames`).
