@@ -290,6 +290,12 @@ static void init_once(void) {
     extern __declspec(dllimport) void *__stdcall VirtualAlloc(void *, unsigned long, unsigned long, unsigned long);
     if (VirtualAlloc(want, VRAM_SIZE, 0x1000 /* MEM_COMMIT */, 0x04 /* PAGE_READWRITE */) == want) p = want;
     else
+#else
+    /* the recompiled game reserved the range at start-up (runtime/recomp_image.c): map over it */
+    extern int albw_vram_reserved;
+    if (albw_vram_reserved)
+        p = mmap(want, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (p == MAP_FAILED)
 #endif
     p = mmap(want, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
              -1, 0);

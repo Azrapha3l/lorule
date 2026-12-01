@@ -77,6 +77,12 @@ if [[ ! -f "$ALBW_ROM" ]]; then
     echo "Set ALBW_ROM=/path/to/your/decrypted.3ds"
     exit 1
 fi
+# the recompiled game (build.sh with a USA ROM): build/lorule
+if [[ -x build/lorule && $LINK -eq 0 ]]; then
+    echo "== running build/lorule (ROM: $ALBW_ROM)"
+    [[ $GDB -eq 1 ]] && exec gdb -q -ex run -ex bt --args ./build/lorule "${ARGS[@]+"${ARGS[@]}"}"
+    exec ./build/lorule "${ARGS[@]+"${ARGS[@]}"}"
+fi
 if [[ $LINK -eq 1 || ! -x build/albw ]]; then
     if [[ ! -f build/decomp/report.json ]]; then
         echo "No build yet. Full build (about 20-30 min):"

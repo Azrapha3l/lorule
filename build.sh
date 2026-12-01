@@ -171,9 +171,18 @@ mkdir -p "$CFG"
 printf '%s\n' "$ROM_SAVE" > "$CFG/rom_path"
 
 # ---------------------------------------------------------------- 4. compile + link
-say "compiling the decompiled game code ($JOBS jobs; the first build takes a while)"
-ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" python3 tools/build_decomp.py --snapshot decomp --jobs "$JOBS"
-say "linking"
-ALBW_FCONV_INTERIM=0 ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" tools/link.sh
+if [[ $CODE_REGION == usa && ${LORULE_DECOMP:-0} != 1 ]]; then
+    # the ROM's own code, recompiled to C (tools/recomp; no decompilation input) -> build/lorule
+    say "recompiling the game code from your ROM ($JOBS jobs)"
+    python3 tools/recomp/build_game.py --target linux --jobs "$JOBS"
+    say "linking"
+    python3 tools/link_recomp_elf.py --out build/lorule --jobs "$JOBS"
+else
+    # European release (the recompiler handles the USA one), or LORULE_DECOMP=1: the decomp build -> build/albw
+    say "compiling the decompiled game code ($JOBS jobs; the first build takes a while)"
+    ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" python3 tools/build_decomp.py --snapshot decomp --jobs "$JOBS"
+    say "linking"
+    ALBW_FCONV_INTERIM=0 ALBW_CODE_REGION="$CODE_REGION" ALBW_CODE_BIN="$CODE_BIN" tools/link.sh
+fi
 
 say "done. Start the game with ./run.sh"

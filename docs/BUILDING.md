@@ -53,6 +53,16 @@ in README.md (Esc opens the menu).
 
 ## Linux
 
+With a USA ROM, `./build.sh` builds the recompiled game, as the Windows launcher does:
+`tools/recomp/build_game.py --target linux` recompiles the ROM's `.code` to C and
+`tools/link_recomp_elf.py` links `build/lorule` (32-bit ELF); `./run.sh` starts it. A European ROM,
+or `LORULE_DECOMP=1`, still uses the decomp build below (`build/albw`).
+
+The Linux link can be checked from Windows without running it: with a 32-bit Debian sysroot in
+`build/linux-sysroot/root` (`LORULE_LINUX_SYSROOT`; libc6-dev, libgcc-14-dev, zlib1g-dev, libsdl3-dev,
+libegl-dev, libgl-dev, libx11-dev and their header dependencies, i386), the same two commands cross-build
+with the LLVM-MinGW clang.
+
 ```sh
 ./build.sh /path/to/game.3ds          # once: installs packages, builds SDL3 if needed
 cmake --preset linux-x86 -DALBW_ROM=/path/to/game.3ds

@@ -101,6 +101,13 @@ the 1230 static constructors, enters game main and `nngxInitialize`.
     step is gone (Prepare: 4 steps).
   - Open: Linux recompiled build; deleting decomp/ and the decomp-era native code; 26 functions fail
     to translate (20 before), 25 callees without a body.
+  2026-12-01, Linux recompiled build (cross-built and linked from Windows against a Debian 13 i386
+  sysroot; NOT yet run on Linux): build_game.py --target linux (build/recomp/game-linux, targets.py),
+  tools/link_recomp_elf.py -> build/lorule (68 MB ELF; game data at 0x30000000.., program after it from
+  image base 0x2FFF0000, so the heap 0x08000000, FCRAM 0x14000000 and VRAM 0x1F000000 stay free).
+  native/runtime/recomp_image.c = pe_gamedata.c's recomp part for Linux (code image copy, FCRAM/VRAM
+  reservations, kernel pages); albw_host_ptr moved to native/include/recomp_host.h (both platforms).
+  build.sh uses it for USA ROMs (EU or LORULE_DECOMP=1: the decomp build); run.sh prefers build/lorule.
   2026-12-01, sharper textures (Esc > Video > Textures, layout.cfg tex_upscale 0 / 2 / 4, default 2):
   native/render/texscale.c enlarges each texture's level 0 at upload (clamped, sharpened Catmull-Rom on
   straight alpha; wrap-aware so tiling textures stay seamless; mips generated), unless a texture pack

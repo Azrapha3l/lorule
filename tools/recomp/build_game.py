@@ -35,6 +35,7 @@ import gamecode  # noqa: E402
 from translate import Code, Fn, Unsupported  # noqa: E402
 from thumb import ThumbFn  # noqa: E402
 from swap import arm_slots, proto, remap_word, CTY, RO, END  # noqa: E402
+import targets  # noqa: E402
 
 OUT = os.path.join(ROOT, "build", "recomp", "game")
 TOOLCHAIN = os.path.join(ROOT, "build", "toolchains", "llvm-mingw-20261117-ucrt-x86_64", "bin")
@@ -93,6 +94,9 @@ def pair_slots(kinds, names):
     return out
 
 
+NOBJ = targets.nobj_dir("windows")   # native objects of the last link (main() sets it per target)
+
+
 def native_defs(keep):
     """address -> (source text) of every func_<ADDR> a kept native source defines."""
     out = {}
@@ -114,12 +118,16 @@ def native_defs(keep):
         # + what the compiled object really defines (macro-made definitions, e.g. runtime/cxxabi.c);
         # their prototypes may not be parseable: generic bridges
         rel = os.path.relpath(f, ROOT).replace("\\", "/")
-        o = os.path.join(ROOT, "build", "nobj-pe-usa", rel[:-2] + ".o")
-        if os.path.exists(o):
+        o = os.path.join(NOBJ, rel[:-2] + ".o")
+        if os.path.exists(o) and NOBJ == targets.nobj_dir("windows"):
             for n, (i, k) in Coff(o).externals().items():
                 m = re.match(r"^_func_([0-9A-F]{8})$", n)
                 if m and k == "T":
                     out.setdefault(int(m.group(1), 16), text)
+        elif os.path.exists(o):   # ELF objects (the Linux link)
+            r = subprocess.run([targets.tool("llvm-nm"), "--defined-only", o], capture_output=True, text=True)
+            for m in re.finditer(r" T func_([0-9A-F]{8})$", r.stdout, re.M):
+                out.setdefault(int(m.group(1), 16), text)
     return out, files
 
 
@@ -128,10 +136,14 @@ def main():
     ap.add_argument("--keep", action="append", default=None)
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--per-file", type=int, default=100)
+    ap.add_argument("--target", choices=("windows", "linux"), default="windows",
+                    help="build/recomp/game (Windows PE) or build/recomp/game-linux (32-bit Linux ELF)")
     ap.add_argument("--starts", choices=("rom", "decomp"), default="rom",
                     help="function starts: found from the code (rom, discover.py) or the decomp's list")
     a = ap.parse_args()
     keep = a.keep or DEFAULT_KEEP
+    global OUT, NOBJ
+    OUT, NOBJ = targets.out_dir(a.target), targets.nobj_dir(a.target)
     t0 = time.time()
     os.makedirs(OUT, exist_ok=True)
     code = Code(open(os.path.join(ROOT, "build", "rom", "usa_code.bin"), "rb").read())
@@ -456,8 +468,8 @@ def main():
               open(os.path.join(OUT, "manifest.json"), "w"), indent=1)
 
     # ---------------------------------------------------------------- compile
-    cc = [os.path.join(TOOLCHAIN, "clang.exe"), "--target=i686-w64-windows-gnu", "-O1", "-w", "-I", HERE,
-          "-msse2", "-mfpmath=sse", "-ffp-contract=off", "-fpcc-struct-return"]
+    cc = targets.cc(a.target) + ["-O1", "-w", "-I", HERE,
+                                 "-msse2", "-mfpmath=sse", "-ffp-contract=off", "-fpcc-struct-return"]
 
     def one(f):
         r = subprocess.run(cc + ["-c", f, "-o", f[:-2] + ".o"], capture_output=True, text=True)

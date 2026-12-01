@@ -83,19 +83,8 @@ int albw_pe_cond_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct
 /* winpthreads: _pthread_tryjoin is the non-blocking join */
 #define pthread_tryjoin_np _pthread_tryjoin
 
-/* Recompiled game (tools/link_pe.py --recomp): the 3DS .code image (0x00100000..0x007B0000) lives in
- * a moved copy (native/runtime/pe_gamedata.c). A guest pointer that native code reads out of memory
- * (va_list words, struct fields) goes through this; identity in the decomp build (no moved copy). */
-#include <stdint.h>
-extern uint8_t *rt_low_base;
-static inline void *albw_host_ptr(uint32_t a) {
-    if (!rt_low_base || a - 0x00100000u >= 0x006B0000u) return (void *)(uintptr_t)a;
-    /* .rodata / .data / .bss: the fixed copies (tools/gen_data.py FIXED), .text: the moved image */
-    if (a >= 0x00693000u && a < 0x006FE5F8u) return (void *)(uintptr_t)(0x30000000u + (a - 0x00693000u));
-    if (a >= 0x006FF000u && a < 0x007279F0u) return (void *)(uintptr_t)(0x30100000u + (a - 0x006FF000u));
-    if (a >= 0x007279F0u && a < 0x007AF434u) return (void *)(uintptr_t)(0x30200000u + (a - 0x007279F0u));
-    return (void *)(rt_low_base + (a - 0x00100000u));
-}
+/* Recompiled game: guest pointers read from memory (native/include/recomp_host.h) */
+#include "recomp_host.h"
 
 #endif /* ALBW_NATIVE_PE */
 #endif

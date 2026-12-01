@@ -1,5 +1,6 @@
 /* Small SDK replacements found while driving the boot (see native/BOOT_LOG.md).
  * Each function: USA address, API meaning, evidence, confidence. */
+#include "recomp_host.h"
 #include <stdint.h>
 #include "../runtime/runtime.h"
 
@@ -114,11 +115,7 @@ int32_t func_0010013C(char *buf, uint32_t size, const char *fmt, void *args) {
         case 'c': spec[k++] = 'c'; spec[k] = 0; n = snprintf(tmp, sizeof tmp, spec, (int)(uint8_t)*ap++); break;
         case 'p': spec[k++] = 'x'; spec[k] = 0; n = snprintf(tmp, sizeof tmp, spec, (uint32_t)*ap++); break;
         case 's': {
-#ifdef ALBW_NATIVE_PE
-            const char *s = (const char *)albw_host_ptr(*ap++);
-#else
-            const char *s = (const char *)(uintptr_t)*ap++;
-#endif
+            const char *s = (const char *)albw_host_ptr(*ap++);   /* recompiled game: .text strings moved */
             spec[k++] = 's'; spec[k] = 0;
             n = snprintf(tmp, sizeof tmp, spec, s ? s : "(null)");
             if (n >= (int)sizeof tmp) {   /* long string: emit directly */
