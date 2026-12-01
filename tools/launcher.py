@@ -79,6 +79,7 @@ def prepare(rom, out, log, jobs=None):
     log("\n== %d/%d  Folders\n" % (total, total))
     for d in ("saves", "config"):
         os.makedirs(os.path.join(out, d), exist_ok=True)
+    link_texture_pack(out, log)
     for old in ("albw.exe", "albw.exe.map"):   # the game's earlier name (settings move by themselves)
         try:
             os.remove(os.path.join(out, old))
@@ -86,6 +87,27 @@ def prepare(rom, out, log, jobs=None):
             pass
     log("Ready: %s\n" % os.path.join(out, "lorule.exe"))
     return True
+
+
+def link_texture_pack(out, log):
+    """The game loads <game folder>/texture-pack. A pack kept next to the launcher (<launcher>/texture-pack)
+    is linked there (a directory junction: nothing is copied) unless the game folder has its own."""
+    src = os.path.join(ROOT, "texture-pack")
+    dst = os.path.join(out, "texture-pack")
+    if not os.path.isdir(src) or os.path.lexists(dst) or os.path.normcase(src) == os.path.normcase(dst):
+        return
+    if os.name == "nt":
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], capture_output=True, text=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        ok = r.returncode == 0
+    else:
+        try:
+            os.symlink(src, dst)
+            ok = True
+        except OSError:
+            ok = False
+    log(("Texture pack: %s -> %s\n" % (dst, src)) if ok else
+        "Texture pack not linked; copy %s into the game folder\n" % src)
 
 
 def load_settings():

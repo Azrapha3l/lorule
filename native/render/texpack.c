@@ -4,7 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 #include "cityhash.h"
+#include "../runtime/runtime.h"
 #include "texpack.h"
 
 #define STBI_ASSERT(x) ((void)0)   /* assert() would need __assert_fail, which the Windows loader does not provide */
@@ -67,7 +69,17 @@ static void init(void) {
     const char *env = getenv("ALBW_TEXTURE_PACK");
     char base[1100] = "";
     if (env && *env) snprintf(base, sizeof base, "%s", env);
-    else {
+    if (!base[0]) {   /* texture-pack next to the program (the game folder's root) */
+        const char *exe = albw_exe_path();
+        const char *slash = exe ? exe + strlen(exe) : NULL;
+        while (slash && slash > exe && slash[-1] != '/' && slash[-1] != '\\') slash--;
+        if (slash && slash > exe) {
+            struct stat st;
+            snprintf(base, sizeof base, "%.*stexture-pack", (int)(slash - exe), exe);
+            if (stat(base, &st) || !S_ISDIR(st.st_mode)) base[0] = 0;
+        }
+    }
+    if (!base[0]) {
         const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
         if (xdg && *xdg) snprintf(base, sizeof base, "%s/lorule/texture-pack", xdg);
         else if (home) snprintf(base, sizeof base, "%s/.local/share/lorule/texture-pack", home);

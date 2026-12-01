@@ -102,9 +102,10 @@ everything – saves, save states, settings, screenshots, logs – is kept in it
 ## Texture packs
 
 Replacement textures in the Citra / Azahar format work, for example
-[Henriko Magnifico's 4K pack](https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k). Put the pack in
-`~/.local/share/lorule/texture-pack/` (Windows: `saves\data\lorule\texture-pack\` in the game folder), or
-point `LORULE_TEXTURE_PACK=<folder>` at it. The folder is the one with the `tex1_..._mip0.png` files, or any folder above it
+[Henriko Magnifico's 4K pack](https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k). Put the pack in a folder
+named `texture-pack` next to the program (`lorule.exe` or `build/lorule`). On Windows a `texture-pack` folder next
+to `Lorule Launcher.exe` works too: Prepare links it into the game folder. `~/.local/share/lorule/texture-pack/`
+also works, or point `LORULE_TEXTURE_PACK=<folder>` at it. The folder is the one with the `tex1_..._mip0.png` files, or any folder above it
 (the pack zip's `user/load/textures/00040000000EC300`). The pack must use the new hash (`"use_new_hash": true` in its
 `pack.json`; the 4K pack does). `ALBW_TEXPACK_LOG=1` prints every lookup. A 4K pack needs a lot of video memory; the
 1080p version is much lighter. `ALBW_TEXPACK_MAX=2048` (or 1024) shrinks the replacement textures to that size for

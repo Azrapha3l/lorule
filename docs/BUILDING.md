@@ -16,8 +16,8 @@ prepares a game folder: it extracts the ROM into `game/`, recompiles the game co
 `config/`. About 1–2 minutes once the toolchain is downloaded (LLVM-MinGW 20261117, SDL3 3.4.20,
 zlib 1.3.1: fetched into `build/` on the first run, SHA-256 checked).
 
-Texture packs (Citra/Azahar format) go in `<game folder>/saves/data/lorule/texture-pack/`
-(or set `LORULE_TEXTURE_PACK`).
+Texture packs (Citra/Azahar format) go in `<game folder>/texture-pack/` (or set `LORULE_TEXTURE_PACK`).
+A `texture-pack` folder next to the launcher is linked there by Prepare (a junction, nothing copied).
 
 `tools/build_launcher.ps1` freezes the launcher into `Lorule Launcher.exe` (PyInstaller, installed into
 `build/launcher-venv` on the first run) and assembles `dist/Lorule/`, the folder to zip and hand out:
