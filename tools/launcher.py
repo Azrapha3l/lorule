@@ -3,6 +3,10 @@
 
   python tools/launcher.py                       window: pick the ROM and a folder, Prepare, Play
   python tools/launcher.py --cli ROM [--out DIR] the same steps without a window
+      --progress   also print "progress <0..1> <step>" lines and "wrong-input game <reason>" for a ROM that
+                   cannot be used (RecompLauncher's setup step: recomplauncher.json)
+      --if-needed  print "progress 1 Already built" and stop when the folder was built by this launcher
+                   version from the same ROM (<folder>/.lorule-build)
 
 The launcher only prepares; the game is then started from the folder:
 
@@ -53,14 +57,54 @@ def steps(rom, out, jobs):
     ]
 
 
-def prepare(rom, out, log, jobs=None):
+# share of the whole preparation done when each step starts (progress lines), the last entry: folders
+STEP_AT = (0.0, 0.05, 0.12, 0.85, 0.98)
+STAMP = ".lorule-build"   # in the game folder: what it was built from (written last, removed first)
+
+
+def version():
+    try:
+        return open(os.path.join(ROOT, "VERSION")).read().strip()
+    except OSError:
+        return "?"
+
+
+def build_id(rom):
+    st = os.stat(rom)
+    return {"launcher": version(), "rom": os.path.abspath(rom), "size": st.st_size, "mtime": int(st.st_mtime)}
+
+
+def is_built(rom, out):
+    try:
+        same = json.load(open(os.path.join(out, STAMP))) == build_id(rom)
+    except (OSError, ValueError):
+        return False
+    return same and all(os.path.isfile(os.path.join(out, f)) for f in ("lorule.exe", os.path.join("game", "romfs.bin")))
+
+
+# extract_code.py's reasons for refusing a ROM -> what the player is told (wrong-input)
+ROM_PROBLEMS = (
+    ("not a .3ds", "This is not a 3DS game file (.3ds, .cci or .cxi)."),
+    ("encrypted", "This dump is encrypted: decrypt it first."),
+    ("unsupported game .code", "This is not the USA release of A Link Between Worlds (or the dump is damaged)."),
+    ("invalid", "The file is damaged or not a complete dump."),
+)
+
+
+def prepare(rom, out, log, jobs=None, progress=False):
     """Run every step; log(str) receives the output. Returns True when the folder is ready."""
     jobs = jobs or os.cpu_count() or 4
     out = os.path.abspath(out)
     if not os.path.isfile(rom):
         log("ROM not found: %s\n" % rom)
+        if progress:
+            log("wrong-input game The file was not found.\n")
         return False
     os.makedirs(out, exist_ok=True)
+    try:
+        os.remove(os.path.join(out, STAMP))
+    except OSError:
+        pass
     env = dict(os.environ)
     env["PATH"] = TOOLCHAIN_BIN + os.pathsep + env.get("PATH", "")
     env.pop("ALBW_CODE_REGION", None)   # the ROM decides (build/rom/region)
@@ -68,15 +112,25 @@ def prepare(rom, out, log, jobs=None):
     total = len(todo) + 1   # + folders
     for n, (title, cmd) in enumerate(todo, 1):
         log("\n== %d/%d  %s\n" % (n, total, title))
+        if progress:
+            log("progress %.2f %s\n" % (STEP_AT[n - 1], title))
+        last = ""
         p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         for line in p.stdout:
             log(line)
+            if line.strip():
+                last = line.strip()
         if p.wait():
             log("\nFAILED: %s (exit %d)\n" % (title, p.returncode))
+            if progress and cmd[1].endswith("extract_code.py"):
+                why = next((m for k, m in ROM_PROBLEMS if k in last), "This file cannot be used: " + last)
+                log("wrong-input game %s\n" % why)
             return False
     log("\n== %d/%d  Folders\n" % (total, total))
+    if progress:
+        log("progress %.2f Folders\n" % STEP_AT[-1])
     for d in ("saves", "config"):
         os.makedirs(os.path.join(out, d), exist_ok=True)
     link_texture_pack(out, log)
@@ -85,6 +139,9 @@ def prepare(rom, out, log, jobs=None):
             os.remove(os.path.join(out, old))
         except OSError:
             pass
+    json.dump(build_id(rom), open(os.path.join(out, STAMP), "w"))
+    if progress:
+        log("progress 1 Ready\n")
     log("Ready: %s\n" % os.path.join(out, "lorule.exe"))
     return True
 
@@ -128,6 +185,12 @@ def gui():
     s = load_settings()
     root = tk.Tk()
     root.title("Lorule Launcher")
+    ico = os.path.join(ROOT, "native", "res", "lorule.ico")
+    if os.name == "nt" and os.path.isfile(ico):
+        try:
+            root.iconbitmap(default=ico)
+        except tk.TclError:
+            pass
     root.geometry("760x520")
     rom_v = tk.StringVar(value=s.get("rom", ""))
     out_v = tk.StringVar(value=s.get("out", DEFAULT_OUT))
@@ -194,7 +257,7 @@ def gui():
 
 
 DIST_DIRS = ("tools", "native", "third_party")
-DIST_FILES = ("LICENSE", "README.md", "VERSION")
+DIST_FILES = ("LICENSE", "README.md", "VERSION", "recomplauncher.json")
 
 
 def make_dist(dest):
@@ -252,7 +315,30 @@ def tool_imports():
     return sorted(m for m in names if m.split(".")[0] in sys.stdlib_module_names)
 
 
+def attach_std_streams():
+    """The frozen launcher is a windowed program: Python gives it no sys.stdout / sys.stderr even when the
+    program that started it (RecompLauncher's setup step) reads its output through pipes. Use those."""
+    if os.name != "nt" or (sys.stdout is not None and sys.stderr is not None):
+        return
+    import ctypes
+    import msvcrt
+    k32 = ctypes.windll.kernel32
+    k32.GetStdHandle.restype = ctypes.c_void_p
+    for num, name in ((-11, "stdout"), (-12, "stderr")):
+        if getattr(sys, name) is not None:
+            continue
+        h = k32.GetStdHandle(num)
+        if not h or h == ctypes.c_void_p(-1).value:
+            continue
+        try:
+            fd = msvcrt.open_osfhandle(h, os.O_WRONLY)
+            setattr(sys, name, open(fd, "w", buffering=1, encoding="utf-8", errors="replace"))
+        except OSError:
+            pass
+
+
 def main():
+    attach_std_streams()
     if FROZEN and len(sys.argv) > 1 and sys.argv[1].lower().endswith(".py"):
         run_script(sys.argv[1:])
         return
@@ -266,9 +352,19 @@ def main():
     ap.add_argument("--cli", metavar="ROM", help="prepare without a window")
     ap.add_argument("--out", default=None, help="game folder (default %s)" % DEFAULT_OUT)
     ap.add_argument("--jobs", type=int, default=None)
+    ap.add_argument("--progress", action="store_true", help='print "progress" / "wrong-input" lines (RecompLauncher)')
+    ap.add_argument("--if-needed", action="store_true", help="do nothing when already built from this ROM")
     a = ap.parse_args()
     if a.cli:
-        ok = prepare(a.cli, a.out or DEFAULT_OUT, lambda t: (sys.stdout.write(t), sys.stdout.flush()), a.jobs)
+        def out(t):
+            if sys.stdout is not None:
+                sys.stdout.write(t)
+                sys.stdout.flush()
+        folder = os.path.abspath(a.out or DEFAULT_OUT)
+        if a.if_needed and os.path.isfile(a.cli) and is_built(a.cli, folder):
+            out("progress 1 Already built\n")
+            sys.exit(0)
+        ok = prepare(a.cli, folder, out, a.jobs, progress=a.progress)
         sys.exit(0 if ok else 1)
     gui()
 
