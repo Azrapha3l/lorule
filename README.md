@@ -5,6 +5,8 @@ The game code is statically recompiled from your own ROM to C on your PC (`tools
 sound, input and files are rewritten with SDL3 + OpenGL. No emulator. A fork of
 [albw-native](https://github.com/spacestate1/albw-native) (see [Credits](#credits)).
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 <p align="center"><img src="docs/screenshots/title.png" alt="Title screen running in the port (top and bottom screen)" width="400"></p>
 
 **Work in progress.** Playable through large parts of the story; expect bugs. See [Status](#status).
@@ -39,7 +41,9 @@ Steam Deck it builds inside distrobox. `tools/make_appimage.sh` packs the build 
 
 Run `Lorule Launcher.exe`, pick your decrypted `.3ds` and a folder, press Prepare, then Play. The
 launcher extracts the ROM, recompiles its game code into a native Windows program (`lorule.exe`) on
-your PC, and creates `saves\` and `config\` next to it. Nothing from the ROM leaves your PC. Building
+your PC, and creates `saves\` and `config\` next to it. Nothing from the ROM leaves your PC.
+[RecompLauncher](https://recomplauncher.com) can install it too: it downloads the release, asks for your
+`.3ds` and runs the same preparation (`recomplauncher.json`). Building
 the launcher and its distribution folder: [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Controls
