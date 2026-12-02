@@ -27,8 +27,13 @@ scripts, so it stays next to those folders; players need neither Python nor Git.
 the exe (a copy in the source folder works on the checkout).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\build_launcher.ps1
+powershell -ExecutionPolicy Bypass -File tools\build_launcher.ps1 -Bump patch
 ```
+
+The version is the `VERSION` file (major.minor.patch). `-Bump patch` raises it for a small revision
+(0.2.23 -> 0.2.24), `-Bump minor` for a milestone (-> 0.3.0), `-Bump major` (-> 1.0.0); leave it out
+to rebuild the same version. Commit `VERSION`, then publish `dist\Lorule-v<VERSION>-Windows-x64.zip` as
+the GitHub release tagged `v<VERSION>` (RecompLauncher installs from the latest release).
 
 ## Windows: CMake + Ninja
 
