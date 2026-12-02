@@ -1,0 +1,3 @@
+/* lorule.exe's icon (tools/make_icon.py draws lorule.ico); compiled by tools/link_pe.py.
+ * Icon 1 is the program's icon in Explorer and the taskbar; SDL uses it for the window too. */
+1 ICON "lorule.ico"

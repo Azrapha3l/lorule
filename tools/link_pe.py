@@ -222,8 +222,13 @@ def main():
                  % (fwd(os.path.abspath(a.code)), os.path.getsize(a.code)))
     codeimage = assemble(cs, os.path.join(B, "codeimage.obj"))
 
+    # the program's icon (native/res/lorule.rc)
+    res = os.path.join(B, "lorule_res.o")
+    run(["llvm-windres", "--target=i686-w64-mingw32", "-I", "native/res", "-i", "native/res/lorule.rc",
+         "-o", res, "-O", "coff"])
+
     # what is still undefined -> tripwire stubs, relinked until nothing is
-    base_inputs = [gamedata, codeimage, *natives, *ui_objs]
+    base_inputs = [gamedata, codeimage, res, *natives, *ui_objs]
     stub_c = os.path.join(B, "stubs.c")
     stub_o = os.path.join(B, "stubs.obj")
     open(stub_c, "w").write("/* empty */\n")   # from scratch: a stub must never shadow a new definition
