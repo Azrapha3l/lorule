@@ -28,6 +28,11 @@ INSN_HOOKS = {
     # pointers fall outside the ranges and r8 stays 0; 00468030 then ORs a 0x8000-byte bitmap from
     # address 0 (crash entering the Eastern Palace). Store the pointer itself (r4) at +8.
     0x00466898: "r8 = r4;   /* identity physical -> virtual (INSN_HOOKS) */",
+    # 001312BC builds the top screen's culling projection (what gets drawn): s0 = 1 / tan(half fovy)
+    # at 001320F4, width scale s1 = s0 / (400/240) at 001320FC. Zoom out and widescreen open it the
+    # same way as the drawn view (sdk/view_projection.c), so what enters the wider view is drawn.
+    0x001320F8: "{ extern float albw_view_zoom(void); ctx->fp.f[0] /= albw_view_zoom(); }   /* zoom out */",
+    0x00132100: "{ extern float albw_ws_factor(void); ctx->fp.f[1] /= albw_ws_factor(); }   /* widescreen */",
 }
 
 COND = ["z", "!z", "c", "!c", "n", "!n", "v", "!v", "(c && !z)", "(!c || z)", "(n == v)", "(n != v)",
