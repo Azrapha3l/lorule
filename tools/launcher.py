@@ -167,6 +167,96 @@ def link_texture_pack(out, log):
         "Texture pack not linked; copy %s into the game folder\n" % src)
 
 
+USA_TITLE = "00040000000EC300"   # a pack made for several releases: the USA folder is the one the game uses
+
+
+def find_pack_root(names):
+    """The folder inside a texture pack zip that holds the textures (tex1_*.png / .dds), however deep it is
+    (Henriko Magnifico's 4K pack: '<pack name>/user/load/textures/00040000000EC300/'). The folder with
+    pack.json when there is one, else the folder all textures share. None when the zip has no textures."""
+    import posixpath
+    import re
+    tex = [n for n in names if re.match(r"(?i)tex1_.*\.(png|dds)$", posixpath.basename(n))]
+    if not tex:
+        return None
+    usa = [n for n in tex if "/%s/" % USA_TITLE in "/" + n]
+    if usa and len(usa) < len(tex):
+        tex = usa
+    packs = [posixpath.dirname(n) for n in names if posixpath.basename(n).lower() == "pack.json"]
+    best, count = None, 0
+    for d in packs:
+        c = sum(1 for n in tex if n.startswith(d + "/") or not d)
+        if c > count:
+            best, count = d, c
+    if best is not None and count == len(tex):
+        return best
+    common = posixpath.dirname(tex[0])
+    for n in tex[1:]:
+        while common and not n.startswith(common + "/"):
+            common = posixpath.dirname(common)
+    return common
+
+
+def import_texture_pack(zip_path, out, log):
+    """Unpack the texture folder of a texture pack zip (find_pack_root) into <game folder>/texture-pack,
+    replacing the pack there (a linked pack is unlinked, its files are left alone). Returns True when done."""
+    import shutil
+    import zipfile
+    dest = os.path.join(os.path.abspath(out), "texture-pack")
+    try:
+        z = zipfile.ZipFile(zip_path)
+    except (OSError, zipfile.BadZipFile) as e:
+        log("Not a zip file: %s (%s)\n" % (zip_path, e))
+        return False
+    with z:
+        names = [i.filename for i in z.infolist() if not i.is_dir()]
+        root = find_pack_root(names)
+        if root is None:
+            log("No textures (tex1_*.png) in %s: not a Citra / Azahar texture pack\n" % zip_path)
+            return False
+        pre = root + "/" if root else ""
+        todo = [n for n in names if n.startswith(pre)]
+        log("Texture pack: %d files from '%s' in %s\n" % (len(todo), root or "(top)", os.path.basename(zip_path)))
+        pj = next((n for n in todo if n[len(pre):].lower() == "pack.json"), None)
+        if pj:
+            try:
+                meta = json.loads(z.read(pj).decode("utf-8", "replace"))
+                opts = meta.get("options") if isinstance(meta.get("options"), dict) else {}
+                if not (opts.get("use_new_hash") or meta.get("use_new_hash")):   # Citra: under "options"
+                    log("Warning: this pack uses the old texture hash; Lorule only finds packs with "
+                        "\"use_new_hash\": true, so its textures may not show\n")
+            except ValueError:
+                pass
+        tmp = dest + ".importing"
+        if os.path.isdir(tmp):
+            shutil.rmtree(tmp)
+        os.makedirs(tmp)
+        for k, n in enumerate(todo, 1):
+            rel = n[len(pre):]
+            parts = [p for p in rel.split("/") if p not in ("", ".")]
+            if not parts or ".." in parts or ":" in rel:
+                continue   # never write outside the folder
+            target = os.path.join(tmp, *parts)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with z.open(n) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+            if k % 50 == 0 or k == len(todo):
+                log("  %d / %d\n" % (k, len(todo)))
+    if os.path.lexists(dest):
+        try:
+            os.readlink(dest)   # a symlink or (Windows) a directory junction
+            is_link = True
+        except (OSError, ValueError):
+            is_link = False
+        if is_link:
+            os.rmdir(dest) if os.name == "nt" else os.unlink(dest)   # the link only, not what it points at
+        else:
+            shutil.rmtree(dest)
+    os.replace(tmp, dest)
+    log("Texture pack installed: %s\n" % dest)
+    return True
+
+
 def load_settings():
     try:
         return json.load(open(SETTINGS))
@@ -219,11 +309,15 @@ def gui():
                 item = q.get_nowait()
             except queue.Empty:
                 break
-            if isinstance(item, tuple):   # ("done", ok)
+            if isinstance(item, tuple):   # ("done", ok[, what])
                 ok = item[1]
                 prep_b.config(state="normal")
+                pack_b.config(state="normal")
                 play_b.config(state="normal" if ready() else "disabled")
-                status.config(text="Ready: press Play." if ok else "Preparation failed: see the log.")
+                if len(item) > 2:
+                    status.config(text="Texture pack installed." if ok else "The texture pack was not installed: see the log.")
+                else:
+                    status.config(text="Ready: press Play." if ok else "Preparation failed: see the log.")
             else:
                 log.insert("end", item)
                 log.see("end")
@@ -248,10 +342,31 @@ def gui():
         o = out_v.get()
         subprocess.Popen([os.path.join(o, "lorule.exe")], cwd=o)
 
+    def do_pack():
+        out = out_v.get().strip()
+        if not out:
+            messagebox.showerror("Launcher", "Pick the game folder first.")
+            return
+        z = filedialog.askopenfilename(title="Texture pack zip (as downloaded)",
+                                       filetypes=[("Zip file", "*.zip"), ("All files", "*.*")])
+        if not z:
+            return
+        dest = os.path.join(out, "texture-pack")
+        if os.path.lexists(dest) and not messagebox.askyesno(
+                "Launcher", "The game folder already has a texture pack:\n%s\n\nReplace it?" % dest):
+            return
+        prep_b.config(state="disabled")
+        pack_b.config(state="disabled")
+        status.config(text="Installing the texture pack...")
+        threading.Thread(target=lambda: q.put(("done", import_texture_pack(z, out, q.put), "pack")),
+                         daemon=True).start()
+
     prep_b = tk.Button(bar, text="Prepare", width=12, command=do_prepare)
     prep_b.pack(side="right", padx=4)
     play_b = tk.Button(bar, text="Play", width=12, command=do_play, state="normal" if ready() else "disabled")
     play_b.pack(side="right")
+    pack_b = tk.Button(bar, text="Texture pack...", width=14, command=do_pack)
+    pack_b.pack(side="right", padx=4)
     root.after(100, pump)
     root.mainloop()
 
@@ -354,12 +469,16 @@ def main():
     ap.add_argument("--jobs", type=int, default=None)
     ap.add_argument("--progress", action="store_true", help='print "progress" / "wrong-input" lines (RecompLauncher)')
     ap.add_argument("--if-needed", action="store_true", help="do nothing when already built from this ROM")
+    ap.add_argument("--import-pack", metavar="ZIP", help="install a texture pack zip (as downloaded) into the game folder")
     a = ap.parse_args()
+
+    def out(t):
+        if sys.stdout is not None:
+            sys.stdout.write(t)
+            sys.stdout.flush()
+    if a.import_pack:
+        sys.exit(0 if import_texture_pack(a.import_pack, a.out or DEFAULT_OUT, out) else 1)
     if a.cli:
-        def out(t):
-            if sys.stdout is not None:
-                sys.stdout.write(t)
-                sys.stdout.flush()
         folder = os.path.abspath(a.out or DEFAULT_OUT)
         if a.if_needed and os.path.isfile(a.cli) and is_built(a.cli, folder):
             out("progress 1 Already built\n")

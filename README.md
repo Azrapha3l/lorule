@@ -109,7 +109,14 @@ everything – saves, settings, screenshots, logs – is kept in it. Or start wi
 ## Texture packs
 
 Replacement textures in the Citra / Azahar format work, for example
-[Henriko Magnifico's 4K pack](https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k). Put the pack in a folder
+[Henriko Magnifico's 4K pack](https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k).
+
+**Windows, the easy way:** in the launcher press **Texture pack...** and pick the zip as you downloaded
+it. The launcher finds the texture folder inside (however deep it is in the zip), unpacks only that
+into `texture-pack` in your game folder and replaces a pack that was there. From the command line:
+`"Lorule Launcher.exe" --import-pack <zip> --out <game folder>`.
+
+By hand: put the pack in a folder
 named `texture-pack` next to the program (`lorule.exe` or `build/lorule`). On Windows a `texture-pack` folder next
 to `Lorule Launcher.exe` works too: Prepare links it into the game folder. `~/.local/share/lorule/texture-pack/`
 also works, or point `LORULE_TEXTURE_PACK=<folder>` at it. The folder is the one with the `tex1_..._mip0.png` files, or any folder above it
