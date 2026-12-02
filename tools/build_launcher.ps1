@@ -22,10 +22,26 @@
 param(
     [string]$Python = "python",
     [string]$PyInstallerVersion = "6.16.0",
-    [switch]$NoDist
+    [switch]$NoDist,
+    [ValidateSet("", "patch", "minor", "major")]
+    [string]$Bump = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+$verFile = Join-Path $root "VERSION"
+if ($Bump) {
+    $old = (Get-Content -LiteralPath $verFile -Raw).Trim()
+    if ($old -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw "VERSION is not major.minor.patch: '$old'" }
+    $ma = [int]$Matches[1]; $mi = [int]$Matches[2]; $pa = [int]$Matches[3]
+    switch ($Bump) {
+        "patch" { $pa++ }
+        "minor" { $mi++; $pa = 0 }
+        "major" { $ma++; $mi = 0; $pa = 0 }
+    }
+    $new = "$ma.$mi.$pa"
+    [System.IO.File]::WriteAllText($verFile, "$new`n")
+    Write-Host "Version $old -> $new"
+}
 $venv = Join-Path $root "build\launcher-venv"
 $py = Join-Path $venv "Scripts\python.exe"
 $work = Join-Path $root "build\launcher-pyi"
@@ -61,7 +77,7 @@ if ($LASTEXITCODE) { throw "launcher.py --make-dist failed" }
 Copy-Item -LiteralPath $exe -Destination (Join-Path $dist "$name.exe") -Force
 $mb = [math]::Round(((Get-ChildItem -LiteralPath $dist -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
 Write-Host "Distribution folder: $dist ($mb MB)"
-$ver = (Get-Content -LiteralPath (Join-Path $root "VERSION") -Raw).Trim()
+$ver = (Get-Content -LiteralPath $verFile -Raw).Trim()
 $zip = Join-Path $root "dist\Lorule-v$ver-Windows-x64.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
 Compress-Archive -Path (Join-Path $dist "*") -DestinationPath $zip
