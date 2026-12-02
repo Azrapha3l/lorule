@@ -7,6 +7,10 @@
 #   dist\Lorule\tools\                build steps (extract, recompile, link)
 #   dist\Lorule\native\               the native platform layer, compiled on the player's PC
 #   dist\Lorule\third_party\          licences of bundled code; LICENSE, README.md, VERSION
+#   dist\Lorule\recomplauncher.json    for RecompLauncher (its setup step runs the launcher with --cli)
+#
+# and the release asset dist\Lorule-v<VERSION>-Windows-x64.zip: that folder zipped, named the way
+# RecompLauncher picks Windows builds.
 #
 # Only files Git tracks (or new files Git does not ignore) are copied, so nothing from build\ or from a
 # ROM can end up in the folder. Not included, fetched by the launcher on the player's PC (SHA-256
@@ -43,7 +47,7 @@ $hidden = @()
 foreach ($m in $mods) { if ($m) { $hidden += @("--hidden-import", $m.Trim()) } }
 
 $pyiArgs = @("-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
-             "--name", $name, "--distpath", $root, "--workpath", $work, "--specpath", $work) +
+             "--name", $name, "--icon", (Join-Path $root "native\res\lorule.ico"), "--distpath", $root, "--workpath", $work, "--specpath", $work) +
            $hidden + @($launcher)
 & $py @pyiArgs
 if ($LASTEXITCODE) { throw "PyInstaller failed" }
@@ -57,3 +61,8 @@ if ($LASTEXITCODE) { throw "launcher.py --make-dist failed" }
 Copy-Item -LiteralPath $exe -Destination (Join-Path $dist "$name.exe") -Force
 $mb = [math]::Round(((Get-ChildItem -LiteralPath $dist -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
 Write-Host "Distribution folder: $dist ($mb MB)"
+$ver = (Get-Content -LiteralPath (Join-Path $root "VERSION") -Raw).Trim()
+$zip = Join-Path $root "dist\Lorule-v$ver-Windows-x64.zip"
+if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+Compress-Archive -Path (Join-Path $dist "*") -DestinationPath $zip
+Write-Host "Release asset: $zip"

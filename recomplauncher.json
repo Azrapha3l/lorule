@@ -1,0 +1,38 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Lorule",
+  "repo": "Azrapha3l/lorule",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "A Link Between Worlds (USA), decrypted",
+      "help": "Your own decrypted dump of the USA cartridge. The game code is recompiled from it on this PC.",
+      "formats": [
+        { "type": "file", "extensions": ["3ds", "cci", "cxi"] }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["Lorule Launcher.exe"],
+    "args": ["--cli", "{input:game}", "--out", "{install}/Lorule", "--progress", "--if-needed"],
+    "label": "Recompiling the game for this PC",
+    "done": ["{install}/Lorule/lorule.exe", "{install}/Lorule/game/romfs.bin"]
+  },
+  "start": {
+    "program": ["Lorule/lorule.exe"]
+  },
+  "folders": {
+    "saves": [{ "path": "{install}/Lorule/saves" }],
+    "logs": [{ "path": "{install}/Lorule/config/state/lorule" }]
+  },
+  "saves": ["{install}/Lorule/saves/savedata"],
+  "actions": [
+    { "id": "saves", "label": "Open the saves folder", "open": "saves" },
+    { "id": "logs", "label": "Open the logs folder", "open": "logs" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "opengl": "3.3" } }
+  }
+}
