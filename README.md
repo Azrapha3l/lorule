@@ -1,9 +1,18 @@
 # Lorule – A Link Between Worlds on PC
 
-A native build of *The Legend of Zelda: A Link Between Worlds* (Nintendo 3DS) for Windows and Linux.
-The game code is statically recompiled from your own ROM to C on your PC (`tools/recomp`); graphics,
-sound, input and files are rewritten with SDL3 + OpenGL. No emulator. A fork of
-[albw-native](https://github.com/spacestate1/albw-native) (see [Credits](#credits)).
+A native PC version of *The Legend of Zelda: A Link Between Worlds* (Nintendo 3DS, **USA release**)
+for Windows and Linux. The game code is statically recompiled from your own ROM to C on your PC
+(`tools/recomp`); graphics, sound, input and files are rewritten with SDL3 + OpenGL. No emulator.
+
+Lorule began as a fork of [albw-native](https://github.com/spacestate1/albw-native) by spacestate1,
+whose native platform layer made it possible, and has since grown into its own project. The decompiled
+and Ghidra-based game code it was built on is gone: the whole game is now recompiled straight from the
+ROM's code, which removed a large class of translation bugs and crashes. Much was added on top – a
+Windows launcher that builds the game on your PC, a new settings menu, single-screen mode for one
+display, one-click texture-pack import, crash reports that name the failing game function – and much
+that only served the old approach was removed. The result plays more smoothly and holds up across far
+more of the game than the version it grew from. Windows is the main platform; the Linux build is kept
+working in the code but is untested on this version. See [Credits](#credits).
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
@@ -13,19 +22,39 @@ sound, input and files are rewritten with SDL3 + OpenGL. No emulator. A fork of
 
 ## You need your own game
 
-No game data is included: no ROM, keys, assets or saves. You need your own **decrypted dump of the
-USA release**:
+No game data is included: no ROM, keys, assets or saves. Lorule works **only with the USA release**;
+you need your own **decrypted dump** of it:
 
 ```
 0494 - The Legend of Zelda - A Link Between Worlds (USA) Decrypted.3ds
 ```
 
 `.code` SHA-1 (what the build checks): `e6ab7d66ee62e879248b0660aaf38d22202e604b`. The filename does
-not matter. The European and Japanese releases are not supported by the recompiler yet.
+not matter. The European and Japanese releases are not supported; the launcher tells you if the file
+is a different version or still encrypted.
 
 ## Play
 
-### Linux: build from source
+### Windows
+
+1. Download `Lorule-v<version>-Windows-x64.zip` from the
+   [latest release](https://github.com/Azrapha3l/lorule/releases/latest).
+2. Extract it anywhere (right-click > Extract All). Keep the files together.
+3. Run `Lorule Launcher.exe`.
+4. Pick your decrypted USA `.3ds`, choose a folder for the game and press **Prepare**. It takes a few
+   minutes; the first time it also downloads the compiler it needs.
+5. Press **Play**. Next time just press Play, or start `lorule.exe` in the game folder.
+
+Prepare extracts the ROM, recompiles its game code into a native Windows program (`lorule.exe`) on your
+PC, and creates `saves\` and `config\` next to it. Nothing from the ROM leaves your PC, and you don't
+need Python or any other tools. Windows may warn about an unknown publisher the first time: More info >
+Run anyway.
+
+[RecompLauncher](https://recomplauncher.com) can install it too: it downloads the release, asks for your
+`.3ds` and runs the same preparation (`recomplauncher.json`). Building the launcher and its zip
+yourself: [docs/BUILDING.md](docs/BUILDING.md).
+
+### Linux: build from source (untested on this version)
 
 ```
 ./build.sh /path/to/your/game.3ds
@@ -36,15 +65,6 @@ not matter. The European and Japanese releases are not supported by the recompil
 and links `build/lorule`. Fedora, Ubuntu, Mint, Debian, Arch (enable `[multilib]`), openSUSE; it needs
 clang 19 or newer (Ubuntu 22.04 / Mint 21: get one from [apt.llvm.org](https://apt.llvm.org)). On the
 Steam Deck it builds inside distrobox. `tools/make_appimage.sh` packs the build as an AppImage.
-
-### Windows
-
-Run `Lorule Launcher.exe`, pick your decrypted `.3ds` and a folder, press Prepare, then Play. The
-launcher extracts the ROM, recompiles its game code into a native Windows program (`lorule.exe`) on
-your PC, and creates `saves\` and `config\` next to it. Nothing from the ROM leaves your PC.
-[RecompLauncher](https://recomplauncher.com) can install it too: it downloads the release, asks for your
-`.3ds` and runs the same preparation (`recomplauncher.json`). Building
-the launcher and its distribution folder: [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Controls
 
@@ -111,10 +131,16 @@ everything – saves, settings, screenshots, logs – is kept in it. Or start wi
 Replacement textures in the Citra / Azahar format work, for example
 [Henriko Magnifico's 4K pack](https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k).
 
-**Windows, the easy way:** in the launcher press **Texture pack...** and pick the zip as you downloaded
-it. The launcher finds the texture folder inside (however deep it is in the zip), unpacks only that
-into `texture-pack` in your game folder and replaces a pack that was there. From the command line:
-`"Lorule Launcher.exe" --import-pack <zip> --out <game folder>`.
+**Windows, the easy way:**
+
+1. Download the pack (for the 4K pack, the zip from its page). Don't extract it.
+2. Open `Lorule Launcher.exe`, make sure the game folder is the one you prepared, and press
+   **Texture pack...**.
+3. Pick the zip. The launcher finds the texture folder inside (however deep it is in the zip),
+   unpacks only that into `texture-pack` in your game folder, and replaces a pack that was there.
+4. Play. To go back to the original textures, delete or rename the `texture-pack` folder.
+
+From the command line: `"Lorule Launcher.exe" --import-pack <zip> --out <game folder>`.
 
 By hand: put the pack in a folder
 named `texture-pack` next to the program (`lorule.exe` or `build/lorule`). On Windows a `texture-pack` folder next
@@ -133,7 +159,7 @@ paste it into the issue. It names the game functions on the call chain (from `lo
 Prepare writes next to `lorule.exe`) and the game's registers. Every report is also added to
 `config\state\lorule\crash.log` in the game folder.
 
-Otherwise attach the log file (below) to a new [issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an error
+Otherwise attach the log file (below) to a new [issue](https://github.com/Azrapha3l/lorule/issues/new). If the game stops with an error
 before a window opens, the AppImage shows the end of the log in a dialog (and copies it where
 `wl-copy` / `xclip` exist); on Windows the log is copied to the clipboard by itself. The log file:
 `~/.local/state/lorule/last-run.log` (AppImage, when not started from a terminal) or
@@ -168,8 +194,9 @@ shaders, no game data in the repository.
 
 ## Credits
 
-Lorule is a fork of **[albw-native](https://github.com/spacestate1/albw-native)** by spacestate1, whose
-native platform layer (renderer, SDK replacements, audio, input, menus) it keeps. That port was built
+Lorule started as a fork of **[albw-native](https://github.com/spacestate1/albw-native)** by spacestate1
+and is now a separate, divergent project. Its native platform layer (renderer, SDK replacements, audio,
+input) comes from albw-native, and Lorule would not exist without it; thank you. That port was built
 on **[albw-decomp-ai](https://github.com/7akeem0/albw-decomp-ai)** by **[7akeem0](https://github.com/7akeem0)**
 and contributors, the matching decompilation of *A Link Between Worlds*, with automation tools, shared
 headers and matches by **[matthis](https://github.com/mmaupas/albw-decomp-ai)** and
