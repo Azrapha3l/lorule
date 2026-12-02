@@ -1059,7 +1059,7 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
 /* Single-screen mode, top screen up, in the game: the equipped items are on the bottom screen, which
  * is not shown. Each slot holding an item (the round X and Y slots, the B sword) is drawn as a round icon
  * cut out of the bottom screen's target, with its small button-letter badge, in a row packed into the
- * bottom-right corner of the top screen; the wood around the slots is left out (layout.cfg ss_items,
+ * bottom right of the top screen, left of the game's A-button prompt; the wood around the slots is left out (layout.cfg ss_items,
  * Esc > Video > Items shown). Hidden while a game text box (talk, sign, item get) covers that corner
  * (sdk/lyt.c albw_ui_corner_frame). Slot positions on the bottom screen (3DS pixels, y down) from the
  * game's own screen. A slot is drawn only while it holds something: an empty slot (a plain dark disc)
@@ -1139,7 +1139,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
     if (!full[0] && !full[1] && !full[2]) return;
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f, k = 0.7f * u;   /* window pixels per 3DS pixel; the icons' scale */
-    float right = r->x + r->w - 6 * u, base = r->y + r->h - 6 * u;   /* the corner, 6 px in */
+    float right = r->x + r->w - 72 * u, base = r->y + r->h - 5 * u;   /* left of the game's A prompt (merge, lift, talk ...), 5 px above the bottom */
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

@@ -188,7 +188,7 @@ static void tab_video(float scale) {
     opt_indent(1);
     if (!lorule_opt_get(LO_SINGLE)) opt_disable_next();
     opt_bool("Items shown", LO_SS_ITEMS, true,
-             "Single screen: your equipped items (X, Y, B) as small icons in the bottom-right corner of the game.");
+             "Single screen: your equipped items (X, Y, B) as small icons at the bottom right of the game, left of the A-button prompt.");
     opt_indent(-1);
     static const char *const wide[] = {"Off (5:3)", "16:9"};
     opt_pick("Widescreen", LO_WIDE, wide, 2, 0,
