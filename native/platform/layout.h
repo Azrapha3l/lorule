@@ -76,7 +76,7 @@ typedef struct { float x, y, w, h; } LayoutRect;
 #define LAYOUT_INFO_H 172
 
 #define LAYOUT_ZOOM_MIN 100
-#define LAYOUT_ZOOM_MAX 200
+#define LAYOUT_ZOOM_MAX 140   /* further out, the view reaches past the map the game has loaded (blank background) */
 
 /* Remembered geometry of one separate window (window points). */
 typedef struct { int x, y, w, h, has_pos, has_size; } LayoutWindowGeom;

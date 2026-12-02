@@ -196,7 +196,7 @@ static void tab_video(float scale) {
              "stretched. Off: the 3DS's own 5:3 framing. Also: F10.");
     {
         int z = lorule_opt_get(LO_ZOOM);
-        if (opt_int("Zoom out", &z, 100, 200, 10, 100, "%d%%",
+        if (opt_int("Zoom out", &z, 100, 140, 10,   /* layout.h LAYOUT_ZOOM_MIN .. MAX */ 100, "%d%%",
                     "Pulls the camera back so the top screen shows more of the world. 100%: the game's own view. In "
                     "game: PageDown / PageUp, or Ctrl + mouse wheel."))
             lorule_opt_set(LO_ZOOM, z);
