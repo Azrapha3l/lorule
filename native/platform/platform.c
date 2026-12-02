@@ -963,13 +963,20 @@ static void ss_pause_set(int on) {
  * at the title is passed to the game and the bottom screen comes up only once the file list is actually there. */
 static int g_title_prompt;     /* the bottom screen shows "Press A" */
 static long g_title_pending;   /* frame of the press that is waiting for the file list, 0 = none */
+static int g_title_gone;       /* the file screens were left for a new game's intro: presses are the game's
+                                  until Link is in the field or the title's "Press A" is back */
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh);
 static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, float rh);
 static void plat_single_screen_flip(void);
 static __attribute__((noinline)) void title_composite(const Layout *l) {
     extern long g_plat_frames;
-    if (!g_layout_cfg.single_screen || !at_title() || (g_layout_cfg.show_bottom && !g_ss_front)) {
-        g_title_prompt = 0; g_title_pending = 0; return;
+    /* past the title but not in the field (a new game's intro: the player position is 0, not the title's 1000)
+       with the file screens still up: checked too, for the black bottom screen below */
+    if (!g_layout_cfg.single_screen || (!at_title() && !(g_layout_cfg.show_bottom && g_ss_front)) ||
+        (g_layout_cfg.show_bottom && !g_ss_front)) {
+        g_title_prompt = 0; g_title_pending = 0;
+        if (!at_title()) g_title_gone = 0;
+        return;
     }
     const Target *bt = &screens[SCREEN_BOTTOM];
     int w = bt->w, h = bt->h;
@@ -999,15 +1006,40 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
             for (int k = 0; k < rw * rh; k++) if (reg[k * 4] > 190 && reg[k * 4 + 1] > 50 && reg[k * 4 + 1] < 150 && reg[k * 4 + 2] < 70) orange++;
             free(reg);
         }
+        /* a black bottom screen: the file screens are gone (a new game's intro, or a save loading) */
+        int dark = 0;
+        if (g_layout_cfg.show_bottom && !list) {
+            int dw = 280 * w / 320 > 0 ? 280 * w / 320 : 1, dh = 8 * h / 240 > 0 ? 8 * h / 240 : 1;
+            uint8_t *dp = (uint8_t *)malloc((size_t)dw * dh * 4);
+            if (dp) {
+                dark = 1;
+                for (int k = 0; k < 3 && dark; k++) {   /* three strips across the screen: all near black */
+                    glReadPixels(20 * w / 320, h - (40 + 80 * k) * h / 240, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, dp);
+                    long s = 0;
+                    for (int q = 0; q < dw * dh; q++) s += dp[q * 4] + dp[q * 4 + 1] + dp[q * 4 + 2];
+                    dark = s < (long)dw * dh * 3 * 12;
+                }
+                free(dp);
+            }
+        }
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
         g_title_prompt = orange >= 8 && !list;
         if (g_layout_cfg.show_bottom) {
-            /* the file select was left (B) for the title: the title scene comes back */
+            /* the file select was left (B) for the title: the title scene comes back; or the game went on past
+               the file screens without Link in the field yet (a new game's intro): the top screen comes back */
+            static int dark_seen;
             prompt_seen = g_title_prompt ? prompt_seen + 1 : 0;
-            if (prompt_seen >= 2) { prompt_seen = 0; plat_single_screen_flip(); }
+            dark_seen = dark ? dark_seen + 1 : 0;
+            if (prompt_seen >= 2 || dark_seen >= 5) {
+                g_title_gone = dark_seen >= 5 && prompt_seen < 2;
+                prompt_seen = dark_seen = 0;
+                plat_single_screen_flip();
+            }
             return;
         }
         prompt_seen = 0;
+        if (g_title_prompt) g_title_gone = 0;
+        if (g_title_gone) { g_title_pending = 0; return; }
         if (g_title_pending && list) {   /* the file list is up: show it */
             g_title_pending = 0;
             plat_single_screen_flip();
@@ -1894,7 +1926,7 @@ int plat_poll(void) {
             const float *albw_debug_player_pos(void); const float *pp = albw_debug_player_pos();
             fprintf(stderr, "selector: f=%ld press, player %s %.3f %.3f %.3f\n", g_plat_frames, pp ? "yes" : "no", pp ? pp[0] : 0, pp ? pp[1] : 0, pp ? pp[2] : 0);
         }
-        if (at_title() && !g_layout_cfg.show_bottom && (pressed & (KEY_START | KEY_A))) {
+        if (at_title() && !g_title_gone && !g_layout_cfg.show_bottom && (pressed & (KEY_START | KEY_A))) {
             /* the bottom screen follows once the file list shows
                (title_composite). Before that the press was the boot / logo's and used to leave a blank screen. */
             g_title_pending = g_plat_frames ? g_plat_frames : 1;
