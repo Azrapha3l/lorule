@@ -1784,6 +1784,11 @@ int plat_poll(void) {
         if (at == -2) { const char *t = getenv("ALBW_MENU_TEST"); at = t ? atol(t) : -1; }
         if (at > 0 && g_plat_frames == at) { in.menu = 1; at = -1; }
     }
+    {   /* ALBW_CRASH_TEST=<frame> (debug): crash on purpose at that frame, to check the crash report */
+        static long at = -2;
+        if (at == -2) { const char *t = getenv("ALBW_CRASH_TEST"); at = t ? atol(t) : -1; }
+        if (at > 0 && g_plat_frames >= at) { at = -1; *(volatile int *)(uintptr_t)(g_plat_frames & 0) = 1; }
+    }
     if (quit_ev || in.menu) {
         static int esc_quits = -1;
         if (esc_quits < 0) esc_quits = getenv("ALBW_ESC_QUITS") != NULL;

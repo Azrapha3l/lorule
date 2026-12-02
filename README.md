@@ -117,7 +117,12 @@ GPUs with little memory. Textures drawn by the game at run time are not replaced
 
 ## Reporting a problem
 
-Attach the log file (below) to a new [issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an error
+**Windows, when the game crashes:** a dialog says so and the crash report is already on the clipboard:
+paste it into the issue. It names the game functions on the call chain (from `lorule.exe.map`, which
+Prepare writes next to `lorule.exe`) and the game's registers. Every report is also added to
+`config\state\lorule\crash.log` in the game folder.
+
+Otherwise attach the log file (below) to a new [issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an error
 before a window opens, the AppImage shows the end of the log in a dialog (and copies it where
 `wl-copy` / `xclip` exist); on Windows the log is copied to the clipboard by itself. The log file:
 `~/.local/state/lorule/last-run.log` (AppImage, when not started from a terminal) or

@@ -477,6 +477,10 @@ static Ctx *rt_enter(void) {
     return t_ctx;
 }
 static void rt_leave(Ctx *c) { (void)c; }
+/* for crash reports (native/runtime/crash.c): this thread's game registers (as last stored: at the last
+ * call / return) and the game function last entered from C */
+const uint32_t *albw_recomp_regs(void) { return t_ctx ? t_ctx->r : 0; }
+uint32_t albw_recomp_entry(void) { return t_entry; }
 void (*rt_guest_fn(uint32_t addr))(Ctx *);
 void rt_jump(Ctx *ctx) {
     /* an indirect tail jump (bx rX / ldr pc / mov pc, rX to another function): run it, the caller

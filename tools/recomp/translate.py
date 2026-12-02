@@ -21,6 +21,15 @@ ENTRY_HOOKS = {
                  "albw_dbg_player = (void *)(uintptr_t)ctx->r[0]; albw_player_updates++; }",
 }
 
+# Lines run before one game instruction (the instruction still runs after them).
+INSN_HOOKS = {
+    # 00466004 (room / map load) inlines the inverse of GetPhysicalAddr (001139F8): a physical FCRAM /
+    # VRAM address -> virtual by the 3DS ranges. Natively addresses are identity (sdk/gfx.c), so host
+    # pointers fall outside the ranges and r8 stays 0; 00468030 then ORs a 0x8000-byte bitmap from
+    # address 0 (crash entering the Eastern Palace). Store the pointer itself (r4) at +8.
+    0x00466898: "r8 = r4;   /* identity physical -> virtual (INSN_HOOKS) */",
+}
+
 COND = ["z", "!z", "c", "!c", "n", "!n", "v", "!v", "(c && !z)", "(!c || z)", "(n == v)", "(n != v)",
         "(!z && n == v)", "(z || n != v)", None, None]
 
@@ -680,6 +689,8 @@ class Fn:
             if prev is not None and a != prev + self.size.get(prev, 4) or a in self.targets:
                 out.append("L_%08X:;" % a)
             out.append("  /* %08X */" % a)
+            if a in INSN_HOOKS:
+                out.append("  " + INSN_HOOKS[a])
             out += ["  " + l for l in self.ins[a]]
             prev = a
         out += ["  goto ret;   /* falls off the decoded body: not reached */",

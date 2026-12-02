@@ -5,8 +5,22 @@
 #include <stdlib.h>
 #include "runtime.h"
 
+#ifdef ALBW_NATIVE_PE
+void albw_crash_fatal(const char *msg);   /* crash.c: the crash report (log, clipboard, dialog) */
+#endif
+
 void runtime_fatal(const char *fmt, ...) {
     va_list ap;
+#ifdef ALBW_NATIVE_PE
+    {
+        char msg[512];
+        va_start(ap, fmt);
+        vsnprintf(msg, sizeof msg, fmt, ap);
+        va_end(ap);
+        albw_crash_fatal(msg);
+        abort();
+    }
+#endif
     va_start(ap, fmt);
     fputs("FATAL: ", stderr);
     vfprintf(stderr, fmt, ap);

@@ -11,17 +11,21 @@
  * libgcc from inside the handler). */
 #define _GNU_SOURCE
 #ifdef ALBW_NATIVE_PE
-/* Windows PE build: an unhandled-exception filter reports the same essentials (exception, fault
- * address, faulting instruction, presented frame number, backtrace as module+offset; func_<ADDR>
- * names come from the linker map build/win/lorule.exe.map) to stderr and the crash log, then lets
- * Windows' default handling run. ALBW_CRASH_HANDLER=0 leaves it alone. */
+/* Windows PE build: an unhandled-exception filter (and runtime_fatal, through albw_crash_fatal) writes
+ * a report for a bug report: what happened, the frame, the game registers, and the call chain named
+ * from the linker map next to the program (lorule.exe.map: f_XXXXXXXX = the game function at USA
+ * address XXXXXXXX). The report goes to stderr, is appended to the crash log (config\state\lorule\
+ * crash.log in the game folder), copied to the clipboard, and a dialog says so (not in headless test
+ * runs: ALBW_ROUTE / ALBW_SHOT set, or ALBW_CRASH_DIALOG=0). ALBW_CRASH_HANDLER=0 leaves it alone. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <io.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <execinfo.h>
 #include "runtime.h"
 
@@ -29,46 +33,172 @@ extern long g_plat_frames; /* native/platform/platform.c */
 static char g_log_path[512];
 uintptr_t albw_code_lo, albw_code_hi;
 void albw_code_range_init(void);
+__attribute__((weak)) const uint32_t *albw_recomp_regs(void) { return 0; }   /* the recompiled game */
+__attribute__((weak)) uint32_t albw_recomp_entry(void) { return 0; }
 
-static void report(FILE *out, EXCEPTION_POINTERS *ep) {
-    EXCEPTION_RECORD *er = ep->ExceptionRecord;
-    CONTEXT *c = ep->ContextRecord;
-    fprintf(out, "\n=== lorule crash: exception 0x%08lX at %p, frame %ld\n", er->ExceptionCode, er->ExceptionAddress,
-            g_plat_frames);
-    if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
-        fprintf(out, "%s address %p\n", er->ExceptionInformation[0] == 1 ? "write to" : er->ExceptionInformation[0] == 8 ?
-                "execute at" : "read from", (void *)er->ExceptionInformation[1]);
+static char g_rep[24 * 1024];
+static size_t g_rep_n;
+static void rp(const char *fmt, ...) {
+    if (g_rep_n >= sizeof g_rep - 1) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int k = vsnprintf(g_rep + g_rep_n, sizeof g_rep - g_rep_n, fmt, ap);
+    va_end(ap);
+    if (k > 0) g_rep_n += (size_t)k < sizeof g_rep - g_rep_n ? (size_t)k : sizeof g_rep - 1 - g_rep_n;
+}
+
+/* --- names from the linker map: symbol lines "<rva> 00000000 0 <symbol>" */
+#define MAX_ADDR 40
+static uintptr_t g_addr[MAX_ADDR];
+static int g_naddr;
+static uintptr_t g_sym_at[MAX_ADDR];
+static char g_sym[MAX_ADDR][48];
+static int symbolize(void) {
+    char path[MAX_PATH + 8];
+    DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    strcpy(path + n, ".map");
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    uintptr_t base = (uintptr_t)GetModuleHandleA(NULL);
+    static char line[1024];
+    while (fgets(line, sizeof line, f)) {
+        unsigned long rva, size;
+        int align;
+        char name[256], extra[8];
+        if (sscanf(line, "%8lx %8lx %d %255s %7s", &rva, &size, &align, name, extra) != 4 || align != 0 || size != 0)
+            continue;
+        if (!strncmp(name, ".weak.", 6)) continue;
+        uintptr_t at = base + rva;
+        for (int i = 0; i < g_naddr; i++)
+            if (at <= g_addr[i] && at >= g_sym_at[i]) {
+                g_sym_at[i] = at;
+                snprintf(g_sym[i], sizeof g_sym[i], "%s", name[0] == '_' ? name + 1 : name);
+            }
+    }
+    fclose(f);
+    return 1;
+}
+static void add_addr(uintptr_t v) {
+    if (g_naddr < MAX_ADDR && (!g_naddr || g_addr[g_naddr - 1] != v)) g_addr[g_naddr++] = v;
+}
+static void put_addr(int i) {
+    const char *s = g_sym[i];
+    rp("  %08lx  ", (unsigned long)g_addr[i]);
+    if (!s[0]) { rp("?\n"); return; }
+    rp("%s+0x%lx", s, (unsigned long)(g_addr[i] - g_sym_at[i]));
+    const char *hex = !strncmp(s, "f_", 2) ? s + 2 : !strncmp(s, "func_", 5) ? s + 5 : 0;
+    if (hex && strlen(hex) == 8) rp("   (game function %s)", hex);
+    rp("\n");
+}
+
+static void report_body(const char *what, CONTEXT *c) {
+    time_t now = time(0);
+    char ts[32] = "";
+    struct tm *tm = localtime(&now);
+    if (tm) strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", tm);
+    uint8_t *base = (uint8_t *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const char *ver = getenv("ALBW_VERSION");
+    rp("\n=== Lorule crash report  %s  (build %08lx%s%s)\n", ts, (unsigned long)nt->FileHeader.TimeDateStamp,
+       ver && *ver ? ", " : "", ver && *ver ? ver : "");
+    rp("%s\nframe %ld\n", what, g_plat_frames);
+    const uint32_t *g = albw_recomp_regs();
+    if (g) {
+        static const char *nm[16] = {"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
+                                     "r8", "r9", "r10", "r11", "r12", "sp", "lr", "pc*"};
+        rp("game registers as last stored (entered from C at %08X):\n", albw_recomp_entry());
+        for (int i = 0; i < 16; i++) rp("  %-3s %08X%s", nm[i], g[i], i % 4 == 3 ? "\n" : "");
+    }
+    g_naddr = 0;
+    memset(g_sym_at, 0, sizeof g_sym_at);
+    memset(g_sym, 0, sizeof g_sym);
 #if defined(__i386__)
-    fprintf(out, "eip %08lx esp %08lx ebp %08lx eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx\n",
-            c->Eip, c->Esp, c->Ebp, c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi);
-    /* return addresses found on the faulting stack (frame pointers are not kept by the game code) */
-    uint32_t *sp = (uint32_t *)(uintptr_t)c->Esp;
-    int shown = 0;
-    fprintf(out, "stack code addresses:\n");
-    for (int i = 0; i < 2048 && shown < 24; i++) {
-        MEMORY_BASIC_INFORMATION mi;
-        if (!VirtualQuery(sp + i, &mi, sizeof mi) || mi.State != MEM_COMMIT) break;
-        uintptr_t v = sp[i];
-        if (v >= albw_code_lo && v < albw_code_hi) {
-            fprintf(out, "  [esp+%#x] %08lx\n", 4 * i, (unsigned long)v);
-            shown++;
+    if (c) {
+        rp("eip %08lx esp %08lx ebp %08lx eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx\n",
+           c->Eip, c->Esp, c->Ebp, c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi);
+        add_addr(c->Eip);
+        /* return addresses found on the stack (the game code keeps no frame pointers): the likely call
+         * chain, innermost first, with some stale entries */
+        uint32_t *sp = (uint32_t *)(uintptr_t)c->Esp;
+        for (int i = 0; i < 4096 && g_naddr < MAX_ADDR; i++) {
+            if (i == 0 || ((uintptr_t)(sp + i) & 0xFFF) == 0) {
+                MEMORY_BASIC_INFORMATION mi;
+                if (!VirtualQuery(sp + i, &mi, sizeof mi) || mi.State != MEM_COMMIT) break;
+            }
+            uintptr_t v = sp[i];
+            if (v >= albw_code_lo && v < albw_code_hi) add_addr(v);
         }
     }
 #else
     (void)c;
 #endif
-    fflush(out);
+    int named = g_naddr && symbolize();
+    rp("call chain (innermost first)%s:\n", named ? "" : "; no lorule.exe.map next to the program, addresses only");
+    for (int i = 0; i < g_naddr; i++) put_addr(i);
+    rp("=== end of crash report\n");
+}
+
+static void deliver(void) {
+    fwrite(g_rep, 1, g_rep_n, stderr);
+    fflush(stderr);
+    if (g_log_path[0]) {
+        FILE *f = fopen(g_log_path, "a");
+        if (f) { fwrite(g_rep, 1, g_rep_n, f); fclose(f); }
+    }
+    int copied = 0;
+    if (OpenClipboard(NULL)) {
+        HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, g_rep_n + 1);
+        char *p = h ? (char *)GlobalLock(h) : 0;
+        if (p) {
+            memcpy(p, g_rep, g_rep_n);
+            p[g_rep_n] = 0;
+            GlobalUnlock(h);
+            EmptyClipboard();
+            copied = SetClipboardData(CF_TEXT, h) != NULL;
+            if (!copied) GlobalFree(h);
+        }
+        CloseClipboard();
+    }
+    const char *d = getenv("ALBW_CRASH_DIALOG");
+    if ((d && !strcmp(d, "0")) || getenv("ALBW_ROUTE") || getenv("ALBW_SHOT")) return;
+    char msg[1024];
+    snprintf(msg, sizeof msg, "Lorule crashed.\n\nThe crash report %sis saved in:\n%s\n\nPaste it into a bug report.",
+             copied ? "was copied to the clipboard and " : "", g_log_path[0] ? g_log_path : "(no log file)");
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (fg && pid == GetCurrentProcessId()) ShowWindow(fg, SW_MINIMIZE);   /* out of the way of a fullscreen game */
+    MessageBoxA(NULL, msg, "Lorule", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
 }
 
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep) {
     static volatile LONG once;
     if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
-    report(stderr, ep);
-    if (g_log_path[0]) {
-        FILE *f = fopen(g_log_path, "a");
-        if (f) { report(f, ep); fclose(f); }
-    }
+    EXCEPTION_RECORD *er = ep->ExceptionRecord;
+    char what[256];
+    int k = snprintf(what, sizeof what, "exception 0x%08lX at %p", er->ExceptionCode, er->ExceptionAddress);
+    if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2 && k > 0)
+        snprintf(what + k, sizeof what - k, ": %s address %p", er->ExceptionInformation[0] == 1 ? "write to" :
+                 er->ExceptionInformation[0] == 8 ? "execute at" : "read from", (void *)er->ExceptionInformation[1]);
+    g_rep_n = 0;
+    report_body(what, ep->ContextRecord);
+    deliver();
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* runtime_fatal (fatal.c): a stop the game code ran into (e.g. a jump to an address with no function) */
+void albw_crash_fatal(const char *msg) {
+    static volatile LONG once;
+    if (InterlockedExchange(&once, 1)) return;
+    CONTEXT c;
+    memset(&c, 0, sizeof c);
+    RtlCaptureContext(&c);
+    char what[600];
+    snprintf(what, sizeof what, "FATAL: %s", msg);
+    g_rep_n = 0;
+    report_body(what, &c);
+    deliver();
 }
 
 void runtime_install_crash_handler(void) {
