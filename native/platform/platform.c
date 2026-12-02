@@ -676,6 +676,12 @@ static int plat_windows_init(void) {
         else
             SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
+    {   /* debug: ALBW_WINDOW_POS=x,y puts the window there (desktop pixels), e.g. on another monitor
+           for test runs; not saved */
+        const char *wp = getenv("ALBW_WINDOW_POS");
+        int px, py;
+        if (wp && sscanf(wp, "%d,%d", &px, &py) == 2) SDL_SetWindowPosition(win, px, py);
+    }
     if (!g_separate || layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) SDL_ShowWindow(win);
     return 0;
 }

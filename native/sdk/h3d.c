@@ -891,8 +891,17 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
                         ROp *op = &d->ops.v[j];
                         uint32_t iw = d->reg[0x227];
                         op->flags |= 2 | 1;   /* keep the program; absolute index buffer address */
-                        op->u.ext.a = live_pa((d->reg[0x200] << 3) + (iw & (absp ? 0x7FFFFFFFu : 0x0FFFFFFFu)));
+                        /* the offset keeps bits 28..30: on the 3DS they are 0, natively the game's buffers in device
+                           memory (runtime/pmem.c, 0x44000000) are more than 256 MiB from a VRAM base (0x1F000000), and
+                           a 28-bit offset read indices 0x20000000 too low (stretched sword / bow charge effect, crash
+                           in ibuf_upload). The vertex buffer offsets (0x203 + 3k) are used whole already. */
+                        op->u.ext.a = live_pa((d->reg[0x200] << 3) + (iw & 0x7FFFFFFFu));
                         op->unit = (uint8_t)(iw >> 31);
+                        static int itr = -1;   /* debug ALBW_EFT_IDX_TRACE=1: index address of live draws */
+                        if (itr < 0) itr = getenv("ALBW_EFT_IDX_TRACE") != NULL;
+                        if (itr) fprintf(stderr, "eft-idx: block %#x base %08x idx %08x -> %08x count %u attr0 %08x\n",
+                                         (unsigned)d->word_addr, (unsigned)(d->reg[0x200] << 3), (unsigned)iw,
+                                         (unsigned)op->u.ext.a, (unsigned)d->reg[0x228], (unsigned)d->reg[0x203]);
                     }
                 g_live_draws++;
                 continue;
