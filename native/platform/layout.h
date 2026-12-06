@@ -37,7 +37,7 @@
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
- *                             bottom-right corner of the top screen, cut out of the bottom screen
+ *                             upper-left corner of the top screen, cut out of the bottom screen
  *   custom top 0.00000 0.00000 1.00000 0.50000 1      x y w h (normalized to the window) visible
  *   custom bottom 0.10000 0.50000 0.80000 0.50000 1
  * Unknown keys are ignored, missing keys keep their defaults. */

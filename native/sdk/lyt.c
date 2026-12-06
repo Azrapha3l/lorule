@@ -69,6 +69,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../render/cityhash.h"
 #include "../render/font.h"
 #include "../render/render.h"
 #include "../render/texdecode.h"
@@ -192,16 +193,136 @@ uint32_t *func_0041F3C0(uint8_t *drawer, uint32_t *p, const void *src, uint32_t 
 /* USA 0041F54C  draw `n` rects (drawer, p, n) -> p': index config 0x227 (with the vertex-cache
  * 4 KiB boundary workaround on the vertex buffer address +0x28) and vertex count 0x228 = 6n;
  * the kick block follows from 0056F468 (raw words, ignored). Callers 004010C8, 00401D90. High. */
-/* Single-screen item icons (platform.c items_composite) stay off while a game window covers their
- * corner of the top screen: talk / sign / item-get text boxes. Each rect's corners in layout space
+/* Single-screen item icons (platform.c items_composite) stay off while a game window covers the
+ * top screen: talk / sign / item-get text boxes. Each rect's corners in layout space
  * (pixels, origin at the screen centre, y up; the shader's pane path: record c9+i -> modelview rows
  * at pool[ia], geometry (size, pos) at pool[ib], pools at drawer +0x1F8) are checked here: a pane
  * at least 340 wide (wider than the 320-pixel bottom screen, so a top-screen window, not the HUD),
  * inside the 400 x 240 screen (a shop draws a 512 x 512 backdrop pane reaching far off it) and
- * reaching into the corner x > 110, y < -70 marks the frame (albw_ui_corner_frame). */
+ * covering the lower (y < -70) or upper (y > 60) band marks the frame (albw_ui_corner_frame). */
 long albw_ui_corner_frame = -100;
+
+/* Live dungeon map floor list & scroll arrow geometry detected from nw::lyt draws (Issue 4).
+ * Coordinates are in 3DS bottom-screen pixels (320 x 240, origin top-left), centre + size. */
+typedef struct { int16_t x, y, w, h; } AlbwUiRect;
+typedef struct {
+    long frame;
+    int up_on, down_on;
+    AlbwUiRect up_rect, down_rect;
+    int floor_count;          /* 0..3 visible floor buttons, sorted top-to-bottom */
+    int selected_floor;       /* 0..floor_count-1, or -1 */
+    AlbwUiRect floor_rect[3];
+} AlbwDungeonMapUi;
+AlbwDungeonMapUi albw_dmap_ui = { .frame = -100, .selected_floor = -1 };
+
+enum {
+    DMAP_NONE = 0,
+    DMAP_UP_ON = 1,
+    DMAP_UP_OFF = 2,
+    DMAP_DOWN_ON = 3,
+    DMAP_DOWN_OFF = 4,
+    DMAP_FLOOR_ON = 5,
+    DMAP_FLOOR_OFF = 6,
+};
+static uint8_t g_dmap_mat_kind;
+static uint8_t g_dmap_mat_alpha = 255;
+
+static int lyt_fmt(int f);
+static uint8_t dmap_classify_tex(const uint8_t *t) {
+    uint32_t addr = U32(t, 0xC);
+    if (addr < 0x10000000u || addr >= 0x80000000u) return DMAP_NONE;
+    uint32_t bits = U32(t, 8);
+    int w = U16(t, 0x10), h = U16(t, 0x12);
+    if (bits & 0x30000) { int tmp = w; w = h; h = tmp; }
+    if ((w != 32 && w != 64) || h != 32) return DMAP_NONE;
+    int fmt = lyt_fmt((int)(bits >> 8 & 0xFF));
+    size_t sz = texfmt_size(fmt, w, h);
+    if (!sz || sz > 65536u) return DMAP_NONE;
+    static struct { uint32_t addr; uint32_t sz; uint8_t kind; } cache[128];
+    static int ncache;
+    for (int i = 0; i < ncache; i++)
+        if (cache[i].addr == addr && cache[i].sz == (uint32_t)sz) return cache[i].kind;
+    uint64_t hash = city_hash64((const void *)(uintptr_t)addr, sz);
+    uint8_t kind = DMAP_NONE;
+    if (hash == 0x810FBBEB74A58E90ULL) kind = DMAP_UP_ON;          /* timg/ArrowUpBtnOn.bflim */
+    else if (hash == 0x3AF95BAB6B57B1C5ULL) kind = DMAP_UP_OFF;    /* timg/ArrowUpBtnOff.bflim */
+    else if (hash == 0x86DCFF46BD544D67ULL) kind = DMAP_DOWN_ON;  /* timg/ArrowDownBtnOn.bflim */
+    else if (hash == 0x6BBCE6A7D78AD080ULL) kind = DMAP_DOWN_OFF; /* timg/ArrowDownBtnOff.bflim */
+    else if (hash == 0x5EE40A88D711ABAEULL || hash == 0xD099ABFA96C94023ULL)
+        kind = DMAP_FLOOR_ON;                                     /* FloorBtnNormalOn / FloorBtnCheckOff (selected) */
+    else if (hash == 0xDB30F56DC9F06E4CULL)
+        kind = DMAP_FLOOR_OFF;                                    /* timg/FloorBtnNormalOff.bflim */
+    if (ncache < (int)(sizeof cache / sizeof *cache)) {
+        cache[ncache].addr = addr;
+        cache[ncache].sz = (uint32_t)sz;
+        cache[ncache].kind = kind;
+        ncache++;
+    }
+    return kind;
+}
+
+static void dmap_record_rect(float x0, float x1, float y0, float y1, long frame) {
+    if (g_dmap_mat_kind == DMAP_NONE) return;
+    int16_t cx = (int16_t)(160.0f + 0.5f * (x0 + x1) + (x0 + x1 >= 0 ? 0.5f : -0.5f));
+    int16_t cy = (int16_t)(120.0f - 0.5f * (y0 + y1) + 0.5f);
+    int16_t rw = (int16_t)(x1 - x0 + 0.5f);
+    int16_t rh = (int16_t)(y1 - y0 + 0.5f);
+    if (getenv("ALBW_DMAP_TRACE")) {
+        static long tf = -1; static int tc;
+        if (tf != frame) { tf = frame; tc = 0; }
+        if (tc++ < 32)
+            fprintf(stderr, "dmap-rect: f=%ld kind=%u alpha=%u rect=(%d,%d %dx%d)\n",
+                    frame, g_dmap_mat_kind, g_dmap_mat_alpha, cx, cy, rw, rh);
+    }
+    if (g_dmap_mat_alpha < 8 || rw < 12 || rh < 12 || cx < 0 || cx > 100) return;
+    if (albw_dmap_ui.frame != frame) {
+        memset(&albw_dmap_ui, 0, sizeof albw_dmap_ui);
+        albw_dmap_ui.frame = frame;
+        albw_dmap_ui.selected_floor = -1;
+    }
+    if (g_dmap_mat_kind == DMAP_UP_OFF && cy >= 4 && cy <= 45) {
+        /* Lyt_Dungeon names idle/enabled arrows *BtnOff and disabled/held arrows *BtnOn */
+        albw_dmap_ui.up_on = 1;
+        albw_dmap_ui.up_rect = (AlbwUiRect){cx, cy, rw, rh > 26 ? 26 : rh};
+    } else if (g_dmap_mat_kind == DMAP_DOWN_OFF && cy >= 152 && cy <= 205) {
+        albw_dmap_ui.down_on = 1;
+        albw_dmap_ui.down_rect = (AlbwUiRect){cx, cy, rw, rh > 26 ? 26 : rh};
+    } else if ((g_dmap_mat_kind == DMAP_FLOOR_ON || g_dmap_mat_kind == DMAP_FLOOR_OFF) && cy >= 48 && cy <= 156) {
+        int is_on = g_dmap_mat_kind == DMAP_FLOOR_ON;
+        AlbwUiRect fr = {cx, cy, rw, rh > 36 ? 36 : rh};
+        for (int i = 0; i < albw_dmap_ui.floor_count; i++) {
+            int dy = albw_dmap_ui.floor_rect[i].y - cy;
+            if (dy < 0) dy = -dy;
+            if (dy <= 12) {
+                if (is_on) {
+                    albw_dmap_ui.floor_rect[i] = fr;
+                    albw_dmap_ui.selected_floor = i;
+                }
+                return;
+            }
+        }
+        if (albw_dmap_ui.floor_count >= 3) return;
+        int idx = albw_dmap_ui.floor_count;
+        albw_dmap_ui.floor_rect[idx] = fr;
+        if (is_on) albw_dmap_ui.selected_floor = idx;
+        albw_dmap_ui.floor_count++;
+        /* keep sorted top-to-bottom (increasing screen y) */
+        for (int a = 0; a < albw_dmap_ui.floor_count; a++) {
+            for (int b = a + 1; b < albw_dmap_ui.floor_count; b++) {
+                if (albw_dmap_ui.floor_rect[b].y < albw_dmap_ui.floor_rect[a].y) {
+                    AlbwUiRect tmp = albw_dmap_ui.floor_rect[a];
+                    albw_dmap_ui.floor_rect[a] = albw_dmap_ui.floor_rect[b];
+                    albw_dmap_ui.floor_rect[b] = tmp;
+                    if (albw_dmap_ui.selected_floor == a) albw_dmap_ui.selected_floor = b;
+                    else if (albw_dmap_ui.selected_floor == b) albw_dmap_ui.selected_floor = a;
+                }
+            }
+        }
+    }
+}
+
 static void corner_check(const uint8_t *drawer, int n) {
-    extern long g_plat_frames;
+    extern long g_plat_frames, g_game_frames;
     for (int i = 0; i < n && i < 23; i++) {
         const float *r0 = (const float *)(drawer + 0x88 + 16 * i);
         int ia = (int)r0[0], ib = (int)r0[1];
@@ -216,12 +337,12 @@ static void corner_check(const uint8_t *drawer, int n) {
             if (qy < y0) y0 = qy;
             if (qy > y1) y1 = qy;
         }
+        dmap_record_rect(x0, x1, y0, y1, g_game_frames);
         if (x1 - x0 >= 340.0f && x0 >= -210.0f && x1 <= 210.0f && y0 >= -130.0f && y1 <= 125.0f &&   /* on screen */
-            x1 > 110.0f && y0 < -70.0f) {
+            (y0 < -70.0f || y1 > 60.0f)) {
             if (getenv("ALBW_CORNER_TRACE") && albw_ui_corner_frame != g_plat_frames)
                 fprintf(stderr, "corner: f=%ld window pane x[%.0f,%.0f] y[%.0f,%.0f]\n", g_plat_frames, x0, x1, y0, y1);
             albw_ui_corner_frame = g_plat_frames;
-            return;
         }
     }
 }
@@ -323,6 +444,8 @@ static uint32_t *draw_begin_tail(uint8_t *d, uint32_t *p, uint32_t flags) {
     B8(d, 0x35) = 1;
     W32(d, 0x60C) = 0;
     B8(d, 0x5F8) = B8(d, 0x5F9) = B8(d, 0x5FA) = B8(d, 0x5FB) = 0;
+    g_dmap_mat_kind = DMAP_NONE;
+    g_dmap_mat_alpha = 255;
     return p;
 }
 
@@ -656,6 +779,12 @@ uint32_t *func_004018A8(uint8_t *d, uint32_t *p, uint8_t *m) {
         }
     }
     if (empty || changed) p = func_004010C8(d, p);
+    {
+        uint8_t k = DMAP_NONE;
+        for (uint32_t i = 0; i < n && k == DMAP_NONE; i++) k = dmap_classify_tex(maps + i * 0x20);
+        g_dmap_mat_kind = k;
+        g_dmap_mat_alpha = (uint8_t)(U32(m, 0x70) >> 24);
+    }
     if (empty || changed) p = font_rec_texconfig(p, (int)mask);
     if (changed) {
         for (uint32_t i = 0; i < n; i++) {

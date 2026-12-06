@@ -942,10 +942,10 @@ static int g_ss_front;
  * while they are open, and is held again once it is back in the field. Music is muffled meanwhile. */
 static int g_ss_pause;
 static int g_ss_resume;                 /* frames the game runs before it is held again */
-#define SS_RESUME 40
+#define SS_RESUME 45
 static int g_ss_info_want;              /* the top screen shows a description window (Gear / Items): shown beside */
 unsigned albw_player_updates;           /* player updates (tools/recomp/translate.py ENTRY_HOOKS) */
-static long g_game_frames;              /* frames the game ran (plat_end_frame calls, not the held ones) */
+long g_game_frames;              /* frames the game ran (plat_end_frame calls, not the held ones) */
 static long g_field_game_frame = -1000; /* the last of them in which the player update ran */
 void aud_set_muffle(int on) __attribute__((weak));
 void aud_set_user_volume(float v) __attribute__((weak));
@@ -976,11 +976,12 @@ static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, floa
 static void plat_single_screen_flip(void);
 static __attribute__((noinline)) void title_composite(const Layout *l) {
     extern long g_plat_frames;
+    static int prev_list;     /* file list was visible on the previous check */
     /* past the title but not in the field (a new game's intro: the player position is 0, not the title's 1000)
        with the file screens still up: checked too, for the black bottom screen below */
     if (!g_layout_cfg.single_screen || (!at_title() && !(g_layout_cfg.show_bottom && g_ss_front)) ||
         (g_layout_cfg.show_bottom && !g_ss_front)) {
-        g_title_prompt = 0; g_title_pending = 0;
+        g_title_prompt = 0; g_title_pending = 0; prev_list = 0;
         if (!at_title()) g_title_gone = 0;
         return;
     }
@@ -1041,12 +1042,14 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
                 prompt_seen = dark_seen = 0;
                 plat_single_screen_flip();
             }
+            prev_list = list;
             return;
         }
         prompt_seen = 0;
         if (g_title_prompt) g_title_gone = 0;
-        if (g_title_gone) { g_title_pending = 0; return; }
-        if (g_title_pending && list) {   /* the file list is up: show it */
+        if (g_title_gone) { prev_list = list; g_title_pending = 0; return; }
+        if (list && (g_title_pending || !prev_list)) {   /* the file list is up: show it */
+            prev_list = 1;
             g_title_pending = 0;
             plat_single_screen_flip();
             g_ss_front = 1;
@@ -1054,8 +1057,9 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
         }
         if (g_title_pending && g_plat_frames - g_title_pending > 900) {   /* 15 s and no list */
             g_title_pending = 0;
-            if (!g_title_prompt) { plat_single_screen_flip(); g_ss_front = 1; return; }   /* prompt not recognised: do not leave the player stuck */
+            if (!g_title_prompt) { prev_list = list; plat_single_screen_flip(); g_ss_front = 1; return; }   /* prompt not recognised: do not leave the player stuck */
         }
+        prev_list = list;
     }
     if (!g_layout_cfg.show_bottom && g_title_prompt && (!g_title_pending || g_plat_frames - g_title_pending > 180) &&
         l->visible[SCREEN_TOP])
@@ -1065,8 +1069,8 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
 /* Single-screen mode, top screen up, in the game: the equipped items are on the bottom screen, which
  * is not shown. Each slot holding an item (the round X and Y slots, the B sword) is drawn as a round icon
  * cut out of the bottom screen's target, with its small button-letter badge, in a row packed into the
- * bottom right of the top screen, left of the game's A-button prompt; the wood around the slots is left out (layout.cfg ss_items,
- * Esc > Video > Items shown). Hidden while a game text box (talk, sign, item get) covers that corner
+ * upper-left corner of the top screen; the wood around the slots is left out (layout.cfg ss_items,
+ * Esc > Video > Items shown). Hidden while a game text box (talk, sign, item get) covers the top screen
  * (sdk/lyt.c albw_ui_corner_frame). Slot positions on the bottom screen (3DS pixels, y down) from the
  * game's own screen. A slot is drawn only while it holds something: an empty slot (a plain dark disc)
  * or no slot at all (the X slot before it opens: plain wood) is flat inside, an item icon is not
@@ -1145,7 +1149,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
     if (!full[0] && !full[1] && !full[2]) return;
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f, k = 0.7f * u;   /* window pixels per 3DS pixel; the icons' scale */
-    float right = r->x + r->w - 72 * u, base = r->y + r->h - 5 * u;   /* left of the game's A prompt (merge, lift, talk ...), 5 px above the bottom */
+    float left = r->x + 6 * u, cy = r->y + 6 * u + 32.0f * k;   /* upper-left corner, 6 px in */
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1155,13 +1159,14 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glBindTexture(GL_TEXTURE_2D, bt->color);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    for (int i = 2; i >= 0; i--) {   /* B in the corner, then Y, then X to its left */
+    for (int i = 0; i < 3; i++) {   /* X, then Y, then B, packed into the upper-left corner */
         if (!full[i]) continue;
         const ItemSlot *s = &item_slots[i];
-        float cx = right - s->r * k, cy = base - s->r * k;
+        float left_ext = (s->cx - (s->lx - s->lr)) * k;   /* badge extends further left than the disc */
+        float cx = left + left_ext;
         icon_disc(l, s->cx, s->cy, s->r, cx, cy, s->r * k);
         icon_disc(l, s->lx, s->ly, s->lr, cx + (s->lx - s->cx) * k, cy + (s->ly - s->cy) * k, s->lr * k);
-        right -= (2 * s->r + 6) * k;
+        left = cx + s->r * k + 3.0f * k;
     }
     glDisable(GL_BLEND);
     glUseProgram(blit_prog);
@@ -1786,6 +1791,7 @@ static uint32_t route_step(int *pad_x, int *pad_y) {
     return keys;
 }
 
+static int g_ss_swallow_b;   /* root pause menu closed via B: suppress B until released so gameplay does not act */
 #include "selector.c"   /* single-screen bottom-screen selector (D-pad + A) */
 
 int plat_poll(void) {
@@ -1928,11 +1934,11 @@ int plat_poll(void) {
         /* at_title(), not "!in_field": during a long
          * cutscene (Yuga's speech) the player update pauses for over 10 s, and every A press to
          * advance the text flipped to the bottom screen - the map covered the scene (user). */
-        if ((pressed & (KEY_START | KEY_A)) && getenv("ALBW_SEL_TRACE")) {
+        if (pressed && getenv("ALBW_SEL_TRACE")) {
             const float *albw_debug_player_pos(void); const float *pp = albw_debug_player_pos();
             fprintf(stderr, "selector: f=%ld press, player %s %.3f %.3f %.3f\n", g_plat_frames, pp ? "yes" : "no", pp ? pp[0] : 0, pp ? pp[1] : 0, pp ? pp[2] : 0);
         }
-        if (at_title() && !g_title_gone && !g_layout_cfg.show_bottom && (pressed & (KEY_START | KEY_A))) {
+        if (at_title() && !g_title_gone && !g_layout_cfg.show_bottom && pressed) {
             /* the bottom screen follows once the file list shows
                (title_composite). Before that the press was the boot / logo's and used to leave a blank screen. */
             g_title_pending = g_plat_frames ? g_plat_frames : 1;
@@ -1959,7 +1965,23 @@ int plat_poll(void) {
         in.held &= ~KEY_START;
         if (in.held & KEY_SELECT) in.held = (in.held & ~KEY_SELECT) | KEY_START;
     }
+    int raw_b = (in.held & KEY_B) != 0;
     sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
+    if (g_ss_swallow_b) {
+        if (!raw_b) g_ss_swallow_b = 0;
+        else in.held &= ~KEY_B;
+    }
+    {
+        extern long albw_ui_corner_frame;
+        if (g_layout_cfg.single_screen && !g_layout_cfg.show_bottom && !g_ss_front && !at_title() &&
+            g_game_frames - g_field_game_frame <= 2 && g_plat_frames - albw_ui_corner_frame > 1) {
+            /* Single-screen field camera: move from controller D-pad to right analog stick (C-stick) */
+            const uint32_t dpad = KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT;
+            uint32_t ccam = (in.cstick_x > 40 ? KEY_DRIGHT : 0) | (in.cstick_x < -40 ? KEY_DLEFT : 0) |
+                            (in.cstick_y > 40 ? KEY_DUP : 0) | (in.cstick_y < -40 ? KEY_DDOWN : 0);
+            in.held = (in.held & ~(gp & dpad)) | (kb & dpad) | (sk & dpad) | ccam;
+        }
+    }
     if (g_ss_close_t0 >= 0) {
         /* the pause ended while the game's Gear / Items page was open (its field stopped): B (the page's
            Close) until the field runs again, 6 frames of every 40, at most 3 times */
@@ -1970,12 +1992,14 @@ int plat_poll(void) {
     if (g_ss_pause) {
         /* paused: a new tap on the bottom screen lets the game run to act on it (ss_pause_run); while the
            field would run only the tap reaches the game (no walking, sword or items behind the pause
-           screen), in Gear / Items everything but the circle pad */
-        if ((in.held & KEY_TOUCH) && !(prev & KEY_TOUCH)) g_ss_resume = SS_RESUME;
-        if (g_game_frames - g_field_game_frame <= 2) in.held &= KEY_TOUCH;
-        in.held &= ~(KEY_CPAD_RIGHT | KEY_CPAD_LEFT | KEY_CPAD_UP | KEY_CPAD_DOWN);
-        in.cpad_x = in.cpad_y = 0;
-        in.cstick_x = in.cstick_y = 0;
+           screen), in Gear / Items / Bell warp map everything passes through unless owned by selector */
+        if (in.held & KEY_TOUCH) g_ss_resume = SS_RESUME;
+        if (g_game_frames - g_field_game_frame <= 2) {
+            in.held &= KEY_TOUCH;
+            in.held &= ~(KEY_CPAD_RIGHT | KEY_CPAD_LEFT | KEY_CPAD_UP | KEY_CPAD_DOWN);
+            in.cpad_x = in.cpad_y = 0;
+            in.cstick_x = in.cstick_y = 0;
+        }
     }
     in.down = in.held & ~prev;
     in.up = prev & ~in.held;
@@ -2299,8 +2323,13 @@ void plat_end_frame(void) {
     if (g_menu_open) menu_run();   /* Esc menu: the game is paused here until it closes */
     {   /* single-screen pause (Start in the field): count the game's frames, hold the game while it would run the field */
         static unsigned seen;
+        int was_away = g_game_frames - g_field_game_frame > 2;
         g_game_frames++;
-        if (albw_player_updates != seen) { seen = albw_player_updates; g_field_game_frame = g_game_frames; }
+        if (albw_player_updates != seen) {
+            seen = albw_player_updates;
+            g_field_game_frame = g_game_frames;
+            if (g_ss_pause && was_away && g_ss_resume < SS_RESUME) g_ss_resume = SS_RESUME;
+        }
         if (g_ss_resume > 0) g_ss_resume--;
         ss_pause_run();
     }

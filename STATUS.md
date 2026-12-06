@@ -1,5 +1,32 @@
 # Where the port stands
 
+## Recent fixes (2026-12-06, native Windows PE + USA ROM)
+
+1. **Wind Rod & Particle Visual Effects (`native/sdk/h3d.c`, `native/render/h3d.c`) — Verified in-game (vanilla & 4K texture pack)**
+   - **Cause**: Two shared bugs in `nw::eft` translation/rendering (unrelated to 4K texture packs): (a) `h3d_translate_live()` emitted `RENDER_MARK` (`op 16 = ROP_TEV_CONST`, particle secondary color `Color1`) before flushing pending raw TEV stage registers, so the later `ROP_TEV_STAGES` at draw kick (`0x22F`) overwrote `tev2.konst` to `(0, 0, 0, 0)` black; (b) `H3D_DRAW` (`native/render/h3d.c:draw()`) bypassed `render_draw_indexed()`'s `R.vsb |= 32` (`prim`) bit and filled missing attributes (such as `v2` on 2-attribute primitive meshes) with `(0, 0, 0, 1)` black, flattening 3D cones/rings to `q.z = 0` and breaking UVs/colors.
+   - **Fix**: Flush non-vertex PICA state (`dec_finish_state(d, 0)`) before taking `RENDER_MARK` in `h3d_translate_live()` while keeping `0x200..0x226` dirty bits intact; set `RPROG_EFT` bit `32` (`!(saved_vsb & 16) && (op->u.ext.b > 6 || v->nattr >= 2)`) around `render_draw_bind()`..`render_draw_done()` in `native/render/h3d.c` and default missing `v2` to white `(1, 1, 1, 1)` when `eft_prim` is active.
+   - **Verification**: Tornado Rod (`fix_wind_pack` / `fix_wind_nopack`, `win_1875.png`) and Fire Rod (`verify_firerod2`, `win_1842.png` / `win_1850.png`) render full 3D glowing translucent effects with zero black stripes both with and without `D:\Games\LoRule\texture-pack`.
+
+2. **Dungeon Midpoint Portal Rendering (`native/sdk/h3d.c`, `native/render/h3d.c`) — Verified in-game (vanilla & 4K texture pack)**
+   - **Cause**: Shared root cause with #1 above — green midpoint warp portals inside dungeons use `nw::eft` primitive cones (`prog 5/0`, `bools 0x000a` instead of `0x002a`) and additive `tev2` `Color1` (`166, 202, 2, 163`), which collapsed into flat crossed white X lines (`changed 60-99` px) without `prim` bit `32` and with `k2` clobbered to black.
+   - **Fix**: Resolved by the shared `nw::eft` fixes in #1.
+   - **Verification**: Verified in Tower of Hera 1F (`fix_portal_pack` / `fix_portal_nopack`, `win_2130.png`) and `dump_portal_fix2_err.txt` (`R.frame 2130`: `bools 0x002a`, `tev2 k = 166 202 2 163`, pixel coverage `changed 428/437`). Note: viewed directly overhead from Tower of Hera's top-down camera (`fix_portal_*`), manual angled-camera playtesting is welcome.
+
+3. **Pause Menu `B` Button Behavior (`native/platform/selector.c`, `native/platform/platform.c`) — Verified in-game**
+   - **Fix**: Pressing `B` on root screens (`SEL_PAGE_MAP`, `SEL_PAGE_MAP_BELL`, `SEL_PAGE_DUNGEON`) outside pin-drag closes single-screen pause (`plat_single_screen_flip()`), clears `g_ss_close_t0`, and latches `g_ss_swallow_b = 1` until `raw_b` (sampled before `sel_input()`) is released so Link never swings his sword on exit. Submenu-to-root transitions (`Items`/`Gear`/`Other` -> map/dungeon) arm `g_sel_wait_release = 1` so a held `B` backs out one level cleanly without closing the pause screen; `B` continues to cancel Map Pin drag on world map.
+   - **Verification**: Verified via `verify_b`, `verify_pin`, `verify_hera3`, and `verify_ice3`/`verify_ice4` (`Items`/`Gear` `B` back-out, Pin-Drag `B` cancel, root `B` close on World Map, Tower of Hera, and Ice Ruins with zero sword swing 6–18 frames post-close).
+
+4. **Dynamic Dungeon Map Floor Navigation (`native/sdk/lyt.c`, `native/platform/selector.c`) — Verified in-game**
+   - **Cause**: Static `SEL_DUNGEON` only exposed 3 fixed floor rects and no scroll arrows or Bell bar alignment, preventing controller navigation above/below the 3 visible floors.
+   - **Fix**: Added live `nw::lyt` geometry & raw `TexMap` `city_hash64` inspection (`AlbwDungeonMapUi`) in `native/sdk/lyt.c` (matching `ArrowUpBtnOff`/`ArrowDownBtnOff` for active arrows, `ArrowUpBtnOn`/`ArrowDownBtnOn` for disabled/pressed states, and `FloorBtnCheckOff`/`FloorBtnNormalOn`/`FloorBtnNormalOff` for visible floors) stamped with `g_game_frames` so targets remain live while paused (`ss_pause_run`). `selector.c` builds `SEL_PAGE_DUNGEON` dynamically with pressed-arrow release debounce, cursor position anchoring, Bell-bar alignment, and floor scrolling (`A`/`Up` on Up arrow, `A` on Down arrow, plus `R`/`L` shortcuts).
+   - **Verification**: Verified via `verify_hera3` (Tower of Hera 13F: scrolled up past `3F` to `5F` and back to `1F` with pure D-pad+`A`, arrows enable/disable dynamically) and `verify_ice2`/`verify_ice4` (Ice Ruins basement floors `1F`/`B1`/`B2`->`B4`, `up_on=0`, `down_on=1`). Multi-floor dungeons with >3 floors other than Tower of Hera & Ice Ruins rely on the same dynamic `Lyt_Dungeon` layout path and await full manual playthrough testing.
+
+5. **Non-Selectable Right-Side HUD Icons on Main Screen (`native/platform/selector.c`) — Verified in-game**
+   - **Fix**: Removed the right-side `Y` slot target (`{288, 135/138}`) from `SEL_MAP`, `SEL_MAP_BELL`, and `SEL_DUNGEON` while leaving `X`/`Y`/`B` HUD icons excluded from root traversal and keeping `SEL_ITEMS` (`{285, 135}`) intact for item assignment.
+   - **Verification**: Verified via `verify_b`, `verify_hera`, and `verify_hera3` traces and screenshots; physical `X`/`Y`/`B` buttons verified in `fix_rods_pack` and `verify_firerod2`.
+
+---
+
 ## Lorule fork: native Windows PE + USA ROM (2026-11-30, uncommitted)
 
 **Launcher done (2026-12-01):** `ALBW Launcher.cmd` / `python tools/launcher.py` (window: pick the

@@ -560,8 +560,8 @@ static H3dVtx *emit_vertex_layout_new(Dec *d) {
     return v;
 }
 
-/* end of blob: the non-streamed state it set */
-static void dec_finish(Dec *d) {
+/* end of blob: the non-streamed state it set (flush_vtx=0 preserves pending vertex-layout registers) */
+static void dec_finish_state(Dec *d, int flush_vtx) {
     flush_uniforms(d);
     if (d->fog_written) {
         ROp op = op_new(ROP_FOG);
@@ -580,7 +580,7 @@ static void dec_finish(Dec *d) {
         d->fog_written = 0;
         d->fog_lut_n = 0;
     }
-    if (!d->vtx_done && (d->written[0x201] || d->written[0x202])) emit_vertex_layout(d);
+    if (flush_vtx && !d->vtx_done && (d->written[0x201] || d->written[0x202])) emit_vertex_layout(d);
     /* texture units */
     if (d->written[0x80]) {
         ROp op = op_new(ROP_EXT);
@@ -723,6 +723,8 @@ static void dec_finish(Dec *d) {
     }
 }
 
+static void dec_finish(Dec *d) { dec_finish_state(d, 1); }
+
 /* ================================================================== live translation (nw::eft)
  *
  * The eft draw path (002E39E8 per pass -> 003F8250 -> emitter draws 003F43DC / 003F4D34 /
@@ -803,6 +805,14 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
     while (i + 1 < words) {
         uint32_t p0 = w[i], h = w[i + 1];
         if (h == RENDER_MARK) {
+            /* Flush raw state written before an inline marker (e.g. TEV stage templates written
+             * before func_005647D4's ROP_TEV_CONST) so the marker does not get clobbered later,
+             * while keeping vertex-layout dirty flags for the upcoming draw kick. */
+            uint8_t saved_vtx_w[0x27];
+            memcpy(saved_vtx_w, &d->written[0x200], sizeof saved_vtx_w);
+            dec_finish_state(d, 0);
+            memset(d->written, 0, sizeof d->written);
+            memcpy(&d->written[0x200], saved_vtx_w, sizeof saved_vtx_w);
             live_take(d, &out, &n, &cap);
             if (n == cap) { cap = cap ? cap * 2 : 64; out = realloc(out, (size_t)cap * sizeof *out); if (!out) abort(); }
             out[n].marker = 1;

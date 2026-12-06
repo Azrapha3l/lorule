@@ -856,17 +856,33 @@ static void draw(const ROp *op) {
         if (pr == RPROG_H3D_DEFAULT && wv == noat) { render_frag_state()->alpha_test = 0; render_frag_dirty(); }
         (void)pr;
     }
+    int eft_prim = 0;
+    uint16_t saved_vsb = 0;
+    if ((op->flags & 2) && render_current_program(NULL) == RPROG_EFT) {
+        render_vs_floats(&saved_vsb);
+        static int prim_ok = -1;
+        if (prim_ok < 0) prim_ok = getenv("ALBW_EFT_PRIM_SKIP") == NULL;
+        if (!(saved_vsb & 16) && (op->u.ext.b > 6 || v->nattr >= 2)) {
+            if (!prim_ok) { pthread_mutex_unlock(&g_mx); return; }
+            eft_prim = 1;
+            render_set_vs_bool((uint16_t)(saved_vsb | 32));
+        }
+    }
     if (!render_draw_bind()) {
+        if (eft_prim) render_set_vs_bool(saved_vsb);
         if (getenv("ALBW_H3D_DROPTRACE")) fprintf(stderr, "h3d-drop: render_draw_bind failed\n");
         pthread_mutex_unlock(&g_mx); g_st.dropped++; return; }
     glBindVertexArray(v->vao);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ib->ibo);
-    /* constant attributes, and (0, 0, 0, 1) for inputs the mesh does not provide */
+    /* constant attributes; (1, 1, 1, 1) for missing v2 colour on 2-attribute eft primitives, else (0, 0, 0, 1) */
     uint16_t have = 0;
     for (int i = 0; i < v->nattr; i++)
         if (!v->attr[i].fixed && v->attr[i].reg < 12) have |= (uint16_t)(1u << v->attr[i].reg);
     for (GLuint r = 0; r < 12; r++)
-        if (!(have >> r & 1)) pVertexAttrib4f(r, 0, 0, 0, 1);
+        if (!(have >> r & 1)) {
+            if (eft_prim && r == 2) pVertexAttrib4f(r, 1, 1, 1, 1);
+            else pVertexAttrib4f(r, 0, 0, 0, 1);
+        }
     for (int i = 0; i < v->nattr; i++) {
         const H3dAttr *a = &v->attr[i];
         if (a->fixed && a->reg < 12) pVertexAttrib4f(a->reg, a->value[0], a->value[1], a->value[2], a->value[3]);
@@ -883,7 +899,7 @@ static void draw(const ROp *op) {
         int wv = 0;
         render_current_program(&wv);
         if (wv != white_var) {
-            if (!getenv("ALBW_H3D_WHITE_KEEP")) { render_draw_done(); pthread_mutex_unlock(&g_mx); return; }
+            if (!getenv("ALBW_H3D_WHITE_KEEP")) { render_draw_done(); if (eft_prim) render_set_vs_bool(saved_vsb); pthread_mutex_unlock(&g_mx); return; }
             white_now = 0;
         }
     }
@@ -900,7 +916,7 @@ static void draw(const ROp *op) {
             else if (!strcmp(only, "stencil")) sk = ff->stencil_test && !(ff->depth_test && ff->depth_func == 1);
             else if (!strcmp(only, "fade")) sk = !ff->depth_test && !ff->stencil_test;
         }
-        if (sk) { render_draw_done(); pthread_mutex_unlock(&g_mx); return; }
+        if (sk) { render_draw_done(); if (eft_prim) render_set_vs_bool(saved_vsb); pthread_mutex_unlock(&g_mx); return; }
     }
     static int nod = -2, noa = -2;
     if (nod == -2) { const char *e = getenv("ALBW_H3D_NODEPTH"); nod = e ? atoi(e) : -1; }
@@ -1030,6 +1046,7 @@ static void draw(const ROp *op) {
     if (white && white_now) glDisable(0x0BF2);
     if (white || nod >= 0 || noa >= 0) render_frag_dirty();
     render_draw_done();
+    if (eft_prim) render_set_vs_bool(saved_vsb);
     pthread_mutex_unlock(&g_mx);
     g_st.draws++;
     snap_maybe();

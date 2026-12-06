@@ -16,7 +16,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 #define ROM_DEFAULT_PATH "rom.3ds"   /* ALBW_ROM overrides (run.sh / build.sh set it) */
 #define NONE 0xFFFFFFFFu
@@ -34,6 +38,19 @@ static uint64_t rd64(const uint8_t *p) { return (uint64_t)rd32(p) | (uint64_t)rd
 
 static int read_exact(int fd, void *buf, size_t n, uint64_t off) {
     uint8_t *b = buf;
+#ifdef _WIN32
+    if (_lseeki64(fd, (long long)off, SEEK_SET) < 0) return -1;
+    while (n) {
+        unsigned chunk = n > (1u << 20) ? (1u << 20) : (unsigned)n;
+        int r = _read(fd, b, chunk);
+        if (r <= 0) {
+            if (r < 0 && errno == EINTR) continue;
+            return -1;
+        }
+        b += r;
+        n -= (size_t)r;
+    }
+#else
     while (n) {
         ssize_t r = pread(fd, b, n, (off_t)off);
         if (r <= 0) {
@@ -44,6 +61,7 @@ static int read_exact(int fd, void *buf, size_t n, uint64_t off) {
         n -= (size_t)r;
         off += (uint64_t)r;
     }
+#endif
     return 0;
 }
 
@@ -140,7 +158,11 @@ int romfs_open(const char *path) {
     if (rom_fd >= 0) return 0;
     if (!path) path = getenv("ALBW_ROM");
     if (!path || !*path) path = ROM_DEFAULT_PATH;
+#ifdef _WIN32
+    int fd = _open(path, _O_RDONLY | _O_BINARY);
+#else
     int fd = open(path, O_RDONLY | O_CLOEXEC);
+#endif
     if (fd < 0) {
         fprintf(stderr, "romfs: cannot open '%s': %s\n", path, strerror(errno));
         return -1;
@@ -182,13 +204,21 @@ int romfs_open(const char *path) {
     return 0;
 bad:
     fprintf(stderr, "romfs: '%s' is not a decrypted NCSD/NCCH image with a RomFS\n", path);
+#ifdef _WIN32
+    _close(fd);
+#else
     close(fd);
+#endif
     nfiles = 0;
     return -1;
 }
 
 void romfs_close(void) {
+#ifdef _WIN32
+    if (rom_fd >= 0) _close(rom_fd);
+#else
     if (rom_fd >= 0) close(rom_fd);
+#endif
     rom_fd = -1;
     free(files);
     free(names);

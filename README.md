@@ -96,15 +96,23 @@ One window shows one screen at a time – handy on a laptop, TV or the Steam Dec
 - The top screen (the game) is shown; **Tab** (controller: right-stick click) flips to the bottom
   screen and back. The bottom screen slides up over the top one and back down.
 - **Start** pauses the game and brings up the bottom screen (map, Gear, Items), with the music
-  muffled; Start again goes back to the game (closing Gear or Items if open). **Select** opens the
-  game's own pause menu.
-- On the bottom screen the **D-pad** moves a selector between buttons and items and **A** taps the
-  selected one – no mouse needed.
+  muffled; Start again, or **B** on a root map/dungeon screen, returns to gameplay without triggering
+  in-game actions (inside submenus like Items or Gear, **B** returns to the previous menu first).
+  **Select** opens the game's own pause menu.
+- On the bottom screen the **D-pad** moves a selector between interactive buttons and items and **A**
+  taps the selected one – no mouse needed (passive right-side X/Y/B HUD icons on main map/dungeon
+  screens are excluded from selector focus). On the world map, **R** / **L** zooms in / out (the right
+  analog stick pans when zoomed in); pressing **A** on the Map Pin picks up a pin to place with the
+  D-pad or left stick (**A** drops, **B** cancels). On multi-floor dungeon maps, active Up/Down floor
+  scroll arrows are focusable with the D-pad (**A** or **Up** on the Up arrow scrolls, or **R** /
+  **L** scrolls up / down floors directly). In the Bell warp menu, the D-pad or left stick scrolls
+  locations. In the field, the controller **right analog stick** moves the camera (instead of the
+  D-pad).
 - When an item in Gear or Items is picked, its description (which the game shows on the top screen)
   appears beside the bottom screen.
 - At the title the bottom screen's "Press A" is shown on the top screen; the save list slides up
   when it appears, and the game slides back when you start playing (or go back to the title).
-- Your equipped items (X, Y and B) are shown as small round icons in the bottom-right corner of
+- Your equipped items (X, Y and B) are shown as small round icons in the upper-left corner of
   the top screen; empty slots are left out. Turn this off with Video > **Items shown** in the menu.
 
 Saves live in `~/.local/share/lorule/`, settings in `~/.config/lorule/` (Windows: the
@@ -171,8 +179,10 @@ Working: boot, title, file select, saving and loading; the story's first areas, 
 houses, items, enemies, combat; the Eastern Palace and its boss (Yuga, wall merging as a
 painting); late-game saves load (Death Mountain, Lorule).
 
-Known problems: the Fire / Tornado Rod effects were drawn wrongly or skipped until v0.2.14 (Fire Rod checked, Tornado Rod not yet); some effects and cutscenes
-are still wrong; most dungeons after the Eastern Palace are untested. Current state:
+Known problems: some effects and cutscenes
+are still wrong; Fire Rod, Tornado Rod, and dungeon midpoint portals now render with 3D `nw::eft`
+primitive geometry and secondary TEV colors (`Color1`); most dungeons after the Eastern Palace are
+untested. Current state:
 [STATUS.md](STATUS.md). Please report what you find.
 
 ## How it works (short)
